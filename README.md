@@ -38,7 +38,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces fit and why.
 
 ## Building
 
-Prerequisites: [Rust](https://rustup.rs) (stable), [Flutter](https://docs.flutter.dev/get-started/install) 3.38+,
+Prerequisites: [Rust](https://rustup.rs) (stable), [Flutter](https://docs.flutter.dev/get-started/install) 3.38.x (pinned in CI),
 and FFmpeg.
 
 ### Windows

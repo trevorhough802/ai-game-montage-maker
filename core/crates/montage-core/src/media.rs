@@ -276,9 +276,8 @@ impl MediaBackend for FfmpegBackend {
             reader: BufReader::with_capacity(1 << 16, stdout),
             chunk: sample_rate as usize * 4, // one second per chunk
             produce: Box::new(|buf: Vec<u8>| {
-                buf.chunks_exact(4)
-                    .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-                    .collect()
+                let (samples, _) = buf.as_chunks::<4>();
+                samples.iter().map(|b| f32::from_le_bytes(*b)).collect()
             }),
             done: false,
         }))
