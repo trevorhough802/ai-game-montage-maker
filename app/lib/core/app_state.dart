@@ -1,0 +1,437 @@
+// Application state: the open project, presets, hardware info, background jobs,
+// and undo/redo.
+//
+// The project is kept as the raw JSON map the engine returns. That way fields a
+// newer app version or a plugin added are carried through untouched when we
+// save, which is what makes projects portable between devices and versions.
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+import 'ai_service.dart';
+import 'engine.dart';
+
+typedef Json = Map<String, dynamic>;
+
+Json _clone(Json j) => jsonDecode(jsonEncode(j)) as Json;
+
+class AppSettings {
+  AppSettings({this.ffmpegPath, this.ffprobePath, this.recent = const []});
+  String? ffmpegPath;
+  String? ffprobePath;
+  List<String> recent;
+
+  Json toJson() => {'ffmpeg': ffmpegPath, 'ffprobe': ffprobePath, 'recent': recent};
+  static AppSettings fromJson(Json j) => AppSettings(
+        ffmpegPath: j['ffmpeg'] as String?,
+        ffprobePath: j['ffprobe'] as String?,
+        recent: ((j['recent'] as List?) ?? const []).cast<String>(),
+      );
+}
+
+class AppState extends ChangeNotifier {
+  AppState({Engine? engine, AiService? ai})
+      : engine = engine ?? Engine.instance,
+        ai = ai ?? AiService();
+
+  final Engine engine;
+  final AiService ai;
+
+  bool ready = false;
+  bool engineOk = false;
+  String? engineError;
+  Json? engineInfo;
+  Json? hw;
+  List<Json> presets = [];
+  AppSettings settings = AppSettings();
+  late Directory _supportDir;
+
+  Json? project;
+  String? projectPath;
+  bool dirty = false;
+  String? selectedClipId;
+  String? selectedBlurId;
+
+  // Background job.
+  bool busy = false;
+  double progress = 0;
+  String progressMessage = '';
+  String? lastError;
+
+  final List<Json> _undo = [];
+  final List<Json> _redo = [];
+
+  bool get canUndo => _undo.isNotEmpty;
+  bool get canRedo => _redo.isNotEmpty;
+
+  List<Json> get media => ((project?['media'] as List?) ?? const []).cast<Json>();
+  List<Json> get timeline => ((project?['timeline'] as List?) ?? const []).cast<Json>();
+  List<Json> get blurRegions => ((project?['blur_regions'] as List?) ?? const []).cast<Json>();
+  Json get exportSettings => (project?['export'] as Json?) ?? {};
+
+  List<Json> get moments {
+    final analyses = (project?['analyses'] as Json?) ?? {};
+    final out = <Json>[];
+    analyses.forEach((mediaId, a) {
+      for (final m in ((a as Json)['moments'] as List? ?? const [])) {
+        out.add({...(m as Json), 'media_id': mediaId});
+      }
+    });
+    out.sort((a, b) => (b['score'] as num).compareTo(a['score'] as num));
+    return out;
+  }
+
+  double get timelineDuration => timeline.fold(0.0, (s, c) {
+        final len = ((c['out_s'] as num) - (c['in_s'] as num)).toDouble();
+        return s + len / ((c['speed'] as num?)?.toDouble() ?? 1.0);
+      });
+
+  Future<void> init() async {
+    _supportDir = await getApplicationSupportDirectory();
+    final settingsFile = File(p.join(_supportDir.path, 'settings.json'));
+    if (await settingsFile.exists()) {
+      try {
+        settings = AppSettings.fromJson(jsonDecode(await settingsFile.readAsString()) as Json);
+      } catch (_) {}
+    }
+    engineOk = await engine.available;
+    engineError = engine.loadError;
+    if (engineOk) {
+      await engine.call('init', {
+        'presets_dir': p.join(_supportDir.path, 'presets'),
+        if (settings.ffmpegPath != null) 'ffmpeg': settings.ffmpegPath,
+        if (settings.ffprobePath != null) 'ffprobe': settings.ffprobePath,
+        ...await _bundledFfmpeg(),
+      });
+      engineInfo = await engine.call('engine_info') as Json;
+      await refreshPresets();
+      // Hardware probing runs FFmpeg test encodes; don't block startup on it.
+      refreshHardware();
+    }
+    ready = true;
+    notifyListeners();
+  }
+
+  /// Prefer an FFmpeg shipped next to the app executable.
+  Future<Json> _bundledFfmpeg() async {
+    if (settings.ffmpegPath != null) return {};
+    final dir = p.dirname(Platform.resolvedExecutable);
+    final exe = Platform.isWindows ? '.exe' : '';
+    final ff = File(p.join(dir, 'ffmpeg$exe'));
+    final fp = File(p.join(dir, 'ffprobe$exe'));
+    return {
+      if (await ff.exists()) 'ffmpeg': ff.path,
+      if (await fp.exists()) 'ffprobe': fp.path,
+    };
+  }
+
+  /// Persist settings. With [reconfigure], also hand new FFmpeg paths to the
+  /// engine and re-run the hardware probe.
+  Future<void> saveSettings({bool reconfigure = false}) async {
+    final f = File(p.join(_supportDir.path, 'settings.json'));
+    await f.writeAsString(jsonEncode(settings.toJson()));
+    if (reconfigure && engineOk) {
+      await engine.call('init', {'ffmpeg': settings.ffmpegPath, 'ffprobe': settings.ffprobePath});
+      await refreshHardware(refresh: true);
+    }
+  }
+
+  Future<void> refreshPresets() async {
+    presets = ((await engine.call('presets_list')) as List).cast<Json>();
+    notifyListeners();
+  }
+
+  Future<void> refreshHardware({bool refresh = false}) async {
+    try {
+      hw = await engine.call('hw_probe', {'refresh': refresh}) as Json;
+    } catch (e) {
+      lastError = 'Hardware probe failed: $e';
+    }
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------- projects
+
+  Future<void> newProject({required String path, required String presetId, List<String> mediaPaths = const []}) async {
+    final name = p.basenameWithoutExtension(path);
+    var proj = await engine.call('project_new', {'name': name, 'preset_id': presetId}) as Json;
+    if (mediaPaths.isNotEmpty) {
+      proj = await engine.call('project_add_media',
+          {'project': proj, 'project_path': path, 'media_paths': mediaPaths}) as Json;
+    }
+    project = proj;
+    projectPath = path;
+    _undo.clear();
+    _redo.clear();
+    await save();
+  }
+
+  Future<void> openProject(String path) async {
+    project = await engine.call('project_load', {'path': path}) as Json;
+    projectPath = path;
+    dirty = false;
+    _undo.clear();
+    _redo.clear();
+    _remember(path);
+    notifyListeners();
+  }
+
+  void closeProject() {
+    project = null;
+    projectPath = null;
+    selectedClipId = null;
+    selectedBlurId = null;
+    notifyListeners();
+  }
+
+  Future<void> save() async {
+    if (project == null || projectPath == null) return;
+    project = await engine.call('project_save', {'path': projectPath, 'project': project}) as Json;
+    dirty = false;
+    _remember(projectPath!);
+    notifyListeners();
+  }
+
+  void _remember(String path) {
+    settings.recent = [path, ...settings.recent.where((r) => r != path)].take(12).toList();
+    saveSettings();
+  }
+
+  Future<List<String>> missingMedia() async {
+    if (project == null) return [];
+    return ((await engine.call('project_missing_media',
+            {'project': project, 'project_path': projectPath})) as List)
+        .cast<String>();
+  }
+
+  Future<int> relink(String searchDir) async {
+    final r = await engine.call('project_relink',
+        {'project': project, 'project_path': projectPath, 'search_dir': searchDir}) as Json;
+    _commit(r['project'] as Json);
+    return (r['relinked'] as List).length;
+  }
+
+  String? resolveMediaPath(String mediaId) {
+    final m = media.where((m) => m['id'] == mediaId).firstOrNull;
+    if (m == null || projectPath == null) return null;
+    final rel = m['path'] as String;
+    final isAbs = rel.startsWith('/') || RegExp(r'^[A-Za-z]:[\\/]').hasMatch(rel);
+    final candidate = isAbs ? rel : p.joinAll([p.dirname(projectPath!), ...rel.split('/')]);
+    if (File(candidate).existsSync()) return candidate;
+    final orig = m['original_path'] as String?;
+    if (orig != null && File(orig).existsSync()) return orig;
+    return null;
+  }
+
+  // ------------------------------------------------------------------ edits
+
+  void _commit(Json next) {
+    if (project != null) {
+      _undo.add(_clone(project!));
+      if (_undo.length > 200) _undo.removeAt(0);
+    }
+    _redo.clear();
+    project = next;
+    dirty = true;
+    notifyListeners();
+  }
+
+  /// Apply a local mutation with undo support.
+  void edit(void Function(Json project) mutate) {
+    if (project == null) return;
+    final next = _clone(project!);
+    mutate(next);
+    _commit(next);
+  }
+
+  void undo() {
+    if (_undo.isEmpty || project == null) return;
+    _redo.add(project!);
+    project = _undo.removeLast();
+    dirty = true;
+    notifyListeners();
+  }
+
+  void redo() {
+    if (_redo.isEmpty || project == null) return;
+    _undo.add(project!);
+    project = _redo.removeLast();
+    dirty = true;
+    notifyListeners();
+  }
+
+  /// Apply engine edit commands (the same ones the AI produces).
+  Future<List<String>> applyCommands(List<Json> commands) async {
+    final r = await engine.call('edit_apply', {'project': project, 'commands': commands}) as Json;
+    _commit(r['project'] as Json);
+    return ((r['report'] as Json)['messages'] as List).cast<String>();
+  }
+
+  Future<void> addMedia(List<String> paths) async {
+    final r = await engine.call('project_add_media',
+        {'project': project, 'project_path': projectPath, 'media_paths': paths}) as Json;
+    _commit(r);
+  }
+
+  void selectClip(String? id) {
+    selectedClipId = id;
+    notifyListeners();
+  }
+
+  void selectBlur(String? id) {
+    selectedBlurId = id;
+    notifyListeners();
+  }
+
+  void reorderClip(int from, int to) => edit((pj) {
+        final list = (pj['timeline'] as List);
+        final c = list.removeAt(from);
+        list.insert(to > from ? to - 1 : to, c);
+        for (var i = 0; i < list.length; i++) {
+          (list[i] as Json)['id'] = 'c${i + 1}';
+        }
+      });
+
+  void updateClip(String id, Json changes) => edit((pj) {
+        for (final c in (pj['timeline'] as List).cast<Json>()) {
+          if (c['id'] == id) c.addAll(changes);
+        }
+      });
+
+  void removeClip(String id) => edit((pj) {
+        final list = (pj['timeline'] as List);
+        list.removeWhere((c) => (c as Json)['id'] == id);
+        for (var i = 0; i < list.length; i++) {
+          (list[i] as Json)['id'] = 'c${i + 1}';
+        }
+        selectedClipId = null;
+      });
+
+  void addMomentAsClip(Json moment, {double pre = 4, double post = 2.5}) => edit((pj) {
+        final list = (pj['timeline'] as List);
+        list.add({
+          'id': 'c${list.length + 1}',
+          'media_id': moment['media_id'],
+          'in_s': ((moment['start_s'] as num) - pre).clamp(0, double.infinity),
+          'out_s': (moment['end_s'] as num) + post,
+          'speed': 1.0,
+          'title': moment['title'],
+          'score': moment['score'],
+          'moment_ids': [moment['id']],
+          'locked': false,
+        });
+      });
+
+  String addBlur({required String mediaId, required double start, required double end, required Json rect, String label = 'Blur'}) {
+    var id = '';
+    edit((pj) {
+      final list = (pj['blur_regions'] as List);
+      var n = list.length + 1;
+      while (list.any((b) => (b as Json)['id'] == 'b$n')) {
+        n++;
+      }
+      id = 'b$n';
+      list.add({
+        'id': id,
+        'label': label,
+        'media_id': mediaId,
+        'start_s': start,
+        'end_s': end,
+        'keyframes': [
+          {'t': start, 'rect': rect}
+        ],
+        'style': 'gaussian',
+        'strength': 40,
+        'enabled': true,
+      });
+    });
+    selectedBlurId = id;
+    return id;
+  }
+
+  void updateBlur(String id, Json changes) => edit((pj) {
+        for (final b in (pj['blur_regions'] as List).cast<Json>()) {
+          if (b['id'] == id) b.addAll(changes);
+        }
+      });
+
+  /// Move/resize a static blur rectangle (updates the first keyframe).
+  void setBlurRect(String id, Json rect) => edit((pj) {
+        for (final b in (pj['blur_regions'] as List).cast<Json>()) {
+          if (b['id'] == id) {
+            final kfs = (b['keyframes'] as List).cast<Json>();
+            if (kfs.isEmpty) {
+              kfs.add({'t': b['start_s'], 'rect': rect});
+            } else {
+              kfs.first['rect'] = rect;
+            }
+          }
+        }
+      });
+
+  void removeBlur(String id) => edit((pj) {
+        (pj['blur_regions'] as List).removeWhere((b) => (b as Json)['id'] == id);
+        selectedBlurId = null;
+      });
+
+  void updateExport(Json changes) => edit((pj) {
+        pj['export'] = {...((pj['export'] as Json?) ?? {}), ...changes};
+      });
+
+  // ------------------------------------------------------------------- jobs
+
+  Future<void> _job(String method, Json params, void Function(dynamic result) onDone) async {
+    busy = true;
+    progress = 0;
+    progressMessage = 'Starting';
+    lastError = null;
+    notifyListeners();
+    try {
+      await for (final u in engine.runJob(method, params)) {
+        progress = u.progress;
+        progressMessage = u.message;
+        if (u.done) {
+          if (u.error != null) throw EngineException(u.error!);
+          onDone(u.result);
+        }
+        notifyListeners();
+      }
+    } catch (e) {
+      lastError = e.toString();
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> analyze({String? mediaId}) => _job('job_analyze', {
+        'project': project,
+        'project_path': projectPath,
+        'media_id': ?mediaId,
+      }, (r) => _commit(r as Json));
+
+  Future<String?> export(String output) async {
+    String? out;
+    await _job('job_export', {'project': project, 'project_path': projectPath, 'output': output},
+        (r) => out = (r as Json)['output'] as String?);
+    return out;
+  }
+
+  // --------------------------------------------------------------------- AI
+
+  /// Ask the AI to edit the project. Returns the assistant's reply.
+  Future<String> askAi(String prompt) async {
+    final ctx = await engine.call('ai_prompt', {'project': project}) as Json;
+    final user = 'Project state:\n${jsonEncode(ctx['context'])}\n\nRequest: $prompt';
+    final text = await ai.complete(system: ctx['system'] as String, user: user);
+    final parsed = await engine.call('ai_parse', {'text': text}) as Json;
+    final commands = ((parsed['commands'] as List?) ?? const []).cast<Json>();
+    if (commands.isNotEmpty) await applyCommands(commands);
+    final reply = parsed['reply'] as String? ?? '';
+    return reply.isEmpty ? 'Applied ${commands.length} change(s).' : reply;
+  }
+}

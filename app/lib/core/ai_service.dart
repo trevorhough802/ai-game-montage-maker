@@ -1,0 +1,139 @@
+// Natural-language editing through the user's own AI provider.
+//
+// The user signs in with an API key (stored in the OS keychain / Android
+// Keystore via flutter_secure_storage). The engine builds the system prompt
+// and validates the model's JSON commands, so every provider goes through the
+// same safe edit path.
+
+import 'dart:convert';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+
+enum AiProviderKind { anthropic, openAiCompatible }
+
+class AiProviderConfig {
+  AiProviderConfig({
+    required this.kind,
+    required this.model,
+    this.baseUrl,
+  });
+
+  final AiProviderKind kind;
+  final String model;
+
+  /// For OpenAI-compatible servers (OpenAI, OpenRouter, Ollama, LM Studio...).
+  final String? baseUrl;
+
+  Map<String, dynamic> toJson() => {'kind': kind.name, 'model': model, 'baseUrl': baseUrl};
+
+  static AiProviderConfig fromJson(Map<String, dynamic> j) => AiProviderConfig(
+        kind: AiProviderKind.values.firstWhere((k) => k.name == j['kind'],
+            orElse: () => AiProviderKind.anthropic),
+        model: j['model'] as String? ?? defaultAnthropicModel,
+        baseUrl: j['baseUrl'] as String?,
+      );
+
+  static const defaultAnthropicModel = 'claude-opus-5-5';
+}
+
+class AiException implements Exception {
+  AiException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+class AiService {
+  AiService({FlutterSecureStorage? storage}) : _storage = storage ?? const FlutterSecureStorage();
+
+  final FlutterSecureStorage _storage;
+  static const _keyKey = 'ai.api_key';
+  static const _cfgKey = 'ai.config';
+
+  Future<AiProviderConfig?> loadConfig() async {
+    final raw = await _storage.read(key: _cfgKey);
+    if (raw == null) return null;
+    return AiProviderConfig.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+  }
+
+  Future<bool> get isSignedIn async => (await _storage.read(key: _keyKey))?.isNotEmpty ?? false;
+
+  Future<void> signIn(AiProviderConfig config, String apiKey) async {
+    await _storage.write(key: _keyKey, value: apiKey.trim());
+    await _storage.write(key: _cfgKey, value: jsonEncode(config.toJson()));
+  }
+
+  Future<void> signOut() async {
+    await _storage.delete(key: _keyKey);
+  }
+
+  /// Send [system] + [user] and return the model's text reply.
+  Future<String> complete({required String system, required String user}) async {
+    final config = await loadConfig();
+    final key = await _storage.read(key: _keyKey);
+    if (config == null || key == null || key.isEmpty) {
+      throw AiException('Sign in to an AI provider first (Settings > AI).');
+    }
+    switch (config.kind) {
+      case AiProviderKind.anthropic:
+        return _anthropic(config, key, system, user);
+      case AiProviderKind.openAiCompatible:
+        return _openAi(config, key, system, user);
+    }
+  }
+
+  Future<String> _anthropic(AiProviderConfig c, String key, String system, String user) async {
+    final res = await http.post(
+      Uri.parse('https://api.anthropic.com/v1/messages'),
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': key,
+        'anthropic-version': '2026-10-21',
+        // Re-run on a fallback model if a safety classifier declines.
+        'anthropic-beta': 'server-side-fallback-2026-07-01',
+      },
+      body: jsonEncode({
+        'model': c.model,
+        'max_tokens': 16000,
+        'system': system,
+        'output_config': {'effort': 'medium'},
+        'fallbacks': 'default',
+        'messages': [
+          {'role': 'user', 'content': user},
+        ],
+      }),
+    );
+    final body = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+    if (res.statusCode != 200) {
+      final err = body['error'] as Map<String, dynamic>?;
+      throw AiException('Claude API error ${res.statusCode}: ${err?['message'] ?? res.body}');
+    }
+    if (body['stop_reason'] == 'refusal') {
+      throw AiException('The model declined this request.');
+    }
+    final content = (body['content'] as List).cast<Map<String, dynamic>>();
+    return content.where((b) => b['type'] == 'text').map((b) => b['text'] as String).join();
+  }
+
+  Future<String> _openAi(AiProviderConfig c, String key, String system, String user) async {
+    final base = (c.baseUrl?.isNotEmpty ?? false) ? c.baseUrl! : 'https://api.openai.com/v1';
+    final res = await http.post(
+      Uri.parse('${base.replaceAll(RegExp(r'/+$'), '')}/chat/completions'),
+      headers: {'content-type': 'application/json', 'authorization': 'Bearer $key'},
+      body: jsonEncode({
+        'model': c.model,
+        'messages': [
+          {'role': 'system', 'content': system},
+          {'role': 'user', 'content': user},
+        ],
+      }),
+    );
+    final body = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+    if (res.statusCode != 200) {
+      throw AiException('Provider error ${res.statusCode}: ${body['error'] ?? res.body}');
+    }
+    final choices = body['choices'] as List;
+    return (choices.first['message']['content'] as String?) ?? '';
+  }
+}
