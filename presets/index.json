@@ -1,0 +1,11 @@
+{
+  "presets": [
+    {
+      "id": "fortnite",
+      "name": "Fortnite",
+      "version": "2026.12.0",
+      "url": "fortnite.json",
+      "schema_version": 1
+    }
+  ]
+}

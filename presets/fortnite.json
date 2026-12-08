@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "id": "fortnite",
+  "name": "Fortnite",
+  "version": "2026.12.0",
+  "description": "Battle Royale / Zero Build default HUD. Detects eliminations from the on-screen elimination callout and counter, headshots from yellow damage numbers, and multi-kills from elimination timing.",
+  "game_compat": "Default HUD layout, 16:9, HUD scale 100%. Regions are first-pass estimates: use the region calibrator in the preset editor on your own footage if detection misses or double counts.",
+  "reference_aspect": [16, 9],
+  "analysis": {
+    "sample_fps": 10.0,
+    "analysis_width": 960,
+    "use_audio": true
+  },
+  "signals": {
+    "elim_callout": {
+      "label": "Elimination callout text (center, below crosshair)",
+      "kind": "bright_text",
+      "roi": { "x": 0.34, "y": 0.6, "w": 0.32, "h": 0.08 },
+      "min_value": 0.85,
+      "max_saturation": 0.25,
+      "smoothing": 0.3
+    },
+    "elim_counter": {
+      "label": "Elimination counter (top right, under minimap)",
+      "kind": "roi_change",
+      "roi": { "x": 0.86, "y": 0.22, "w": 0.13, "h": 0.06 },
+      "smoothing": 0.0
+    },
+    "headshot_numbers": {
+      "label": "Yellow headshot damage numbers",
+      "kind": "color_presence",
+      "roi": { "x": 0.3, "y": 0.2, "w": 0.4, "h": 0.45 },
+      "color": { "h_min": 42.0, "h_max": 62.0, "s_min": 0.55, "s_max": 1.0, "v_min": 0.8, "v_max": 1.0 },
+      "smoothing": 0.2
+    },
+    "shield_numbers": {
+      "label": "Blue shield damage numbers",
+      "kind": "color_presence",
+      "roi": { "x": 0.3, "y": 0.2, "w": 0.4, "h": 0.45 },
+      "color": { "h_min": 190.0, "h_max": 215.0, "s_min": 0.5, "s_max": 1.0, "v_min": 0.75, "v_max": 1.0 },
+      "smoothing": 0.2
+    },
+    "loudness": {
+      "label": "Gunfire / action loudness",
+      "kind": "audio_peak",
+      "window_s": 0.1,
+      "baseline_s": 3.0,
+      "smoothing": 0.0
+    }
+  },
+  "events": {
+    "elimination": {
+      "label": "Elimination",
+      "trigger": { "signal": "elim_callout", "rise_above": 0.035, "fall_below": 0.015, "min_duration_s": 0.2 },
+      "cooldown_s": 0.8,
+      "score": 10.0,
+      "highlight": true
+    },
+    "elim_counter_tick": {
+      "label": "Elimination counter changed",
+      "trigger": { "signal": "elim_counter", "rise_above": 0.08, "fall_below": 0.03, "min_duration_s": 0.0 },
+      "cooldown_s": 0.8,
+      "score": 3.0,
+      "highlight": false
+    },
+    "headshot": {
+      "label": "Headshot",
+      "trigger": { "signal": "headshot_numbers", "rise_above": 0.003, "fall_below": 0.001, "min_duration_s": 0.1 },
+      "cooldown_s": 0.5,
+      "score": 5.0,
+      "highlight": true
+    },
+    "shield_break": {
+      "label": "Heavy shield damage",
+      "trigger": { "signal": "shield_numbers", "rise_above": 0.006, "fall_below": 0.002, "min_duration_s": 0.1 },
+      "cooldown_s": 0.5,
+      "score": 2.0,
+      "highlight": false
+    },
+    "gunfight": {
+      "label": "Gunfight audio",
+      "trigger": { "signal": "loudness", "rise_above": 0.6, "fall_below": 0.35, "min_duration_s": 0.15 },
+      "cooldown_s": 1.0,
+      "score": 1.0,
+      "highlight": false
+    }
+  },
+  "combos": {
+    "double": { "label": "Double Elim", "event": "elimination", "count": 2, "window_s": 8.0, "bonus": 15.0 },
+    "triple": { "label": "Triple Elim", "event": "elimination", "count": 3, "window_s": 12.0, "bonus": 30.0 },
+    "squad_wipe": { "label": "Squad Wipe", "event": "elimination", "count": 4, "window_s": 18.0, "bonus": 50.0 },
+    "rampage": { "label": "Rampage (5+)", "event": "elimination", "count": 5, "window_s": 25.0, "bonus": 80.0 }
+  },
+  "clip": {
+    "pre_roll_s": 4.0,
+    "post_roll_s": 2.5,
+    "merge_gap_s": 3.0,
+    "max_clip_s": 30.0
+  },
+  "montage": {
+    "target_duration_s": 90.0,
+    "min_score": 10.0,
+    "order": "chronological"
+  },
+  "blur_suggestions": {
+    "killfeed": { "label": "Kill feed (player names)", "roi": { "x": 0.0, "y": 0.55, "w": 0.3, "h": 0.25 } },
+    "elim_callout_name": { "label": "Eliminated player name", "roi": { "x": 0.34, "y": 0.6, "w": 0.32, "h": 0.08 } },
+    "party_list": { "label": "Party / voice chat names", "roi": { "x": 0.0, "y": 0.04, "w": 0.2, "h": 0.25 } }
+  }
+}

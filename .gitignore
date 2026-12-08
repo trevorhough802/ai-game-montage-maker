@@ -1,0 +1,26 @@
+# Rust
+core/target/
+**/*.rs.bk
+
+# Flutter / Dart
+app/.dart_tool/
+app/build/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/**/ephemeral/
+app/android/.gradle/
+app/android/local.properties
+app/android/app/src/main/jniLibs/
+app/windows/flutter/ephemeral/
+*.iml
+.idea/
+.vscode/
+
+# Media and projects made while testing
+*.mp4
+*.mkv
+*.gmmproj
+!tests/fixtures/*.gmmproj
+
+.DS_Store
+Thumbs.db

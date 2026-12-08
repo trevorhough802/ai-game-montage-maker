@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = ["crates/montage-core", "crates/montage-cli", "crates/montage-ffi"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+rust-version = "1.87"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
+rayon = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+blake3 = "1"
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+once_cell = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
