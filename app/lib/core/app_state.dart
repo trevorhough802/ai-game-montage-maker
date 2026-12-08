@@ -173,6 +173,7 @@ class AppState extends ChangeNotifier {
   Future<void> openProject(String path) async {
     project = await engine.call('project_load', {'path': path}) as Json;
     projectPath = path;
+    _ensureSelection(project!);
     dirty = false;
     _undo.clear();
     _redo.clear();
@@ -230,6 +231,7 @@ class AppState extends ChangeNotifier {
   // ------------------------------------------------------------------ edits
 
   void _commit(Json next) {
+    _ensureSelection(next);
     if (project != null) {
       _undo.add(_clone(project!));
       if (_undo.length > 200) _undo.removeAt(0);
@@ -238,6 +240,16 @@ class AppState extends ChangeNotifier {
     project = next;
     dirty = true;
     notifyListeners();
+  }
+
+  /// Keep a clip selected so the preview always has something to show.
+  void _ensureSelection(Json proj) {
+    final clips = ((proj['timeline'] as List?) ?? const []).cast<Json>();
+    if (clips.isEmpty) {
+      selectedClipId = null;
+    } else if (!clips.any((c) => c['id'] == selectedClipId)) {
+      selectedClipId = clips.first['id'] as String;
+    }
   }
 
   /// Apply a local mutation with undo support.

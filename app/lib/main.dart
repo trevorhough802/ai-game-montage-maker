@@ -12,7 +12,7 @@ import 'ui/editor_screen.dart';
 import 'ui/home_screen.dart';
 import 'ui/theme.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   // libmpv-based player with hardware decoding (D3D11/NVDEC on Windows,
   // MediaCodec on Android).
@@ -35,6 +35,13 @@ Future<void> main() async {
   final state = AppState();
   runApp(MontageApp(state: state, translucentWindow: translucentWindow));
   await state.init();
+  // Opening a .gmmproj from the file manager passes it as an argument.
+  final projectArg = args.where((a) => a.toLowerCase().endsWith('.gmmproj')).firstOrNull;
+  if (projectArg != null && state.engineOk) {
+    try {
+      await state.openProject(projectArg);
+    } catch (_) {}
+  }
 }
 
 class MontageApp extends StatelessWidget {

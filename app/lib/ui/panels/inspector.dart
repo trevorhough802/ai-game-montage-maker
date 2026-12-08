@@ -85,7 +85,7 @@ class ClipPanel extends StatelessWidget {
     }
     final id = clip['id'] as String;
     final speed = ((clip['speed'] as num?) ?? 1).toDouble();
-    return ListView(children: [
+    return ListView(padding: const EdgeInsets.only(top: 6), children: [
       TextFormField(
         key: ValueKey('title-$id'),
         initialValue: clip['title'] as String? ?? '',
@@ -114,6 +114,7 @@ class ClipPanel extends StatelessWidget {
       const SizedBox(height: 14),
       const SectionTitle('Speed'),
       SegmentedButton<double>(
+        showSelectedIcon: false,
         segments: const [
           ButtonSegment(value: 0.25, label: Text('0.25x')),
           ButtonSegment(value: 0.5, label: Text('0.5x')),
@@ -181,6 +182,7 @@ class BlurPanel extends StatelessWidget {
         const Divider(),
         const SectionTitle('Selected region'),
         SegmentedButton<String>(
+          showSelectedIcon: false,
           segments: const [
             ButtonSegment(value: 'gaussian', label: Text('Blur')),
             ButtonSegment(value: 'pixelate', label: Text('Pixelate')),
@@ -231,6 +233,7 @@ class ExportPanel extends StatelessWidget {
     return ListView(children: [
       const SectionTitle('Format'),
       SegmentedButton<String>(
+        showSelectedIcon: false,
         segments: const [
           ButtonSegment(value: 'h264', label: Text('H.264')),
           ButtonSegment(value: 'hevc', label: Text('HEVC')),

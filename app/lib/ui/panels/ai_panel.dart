@@ -137,6 +137,7 @@ class _SignInState extends State<_SignIn> {
           style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
       const SizedBox(height: 10),
       SegmentedButton<AiProviderKind>(
+        showSelectedIcon: false,
         segments: const [
           ButtonSegment(value: AiProviderKind.anthropic, label: Text('Claude')),
           ButtonSegment(value: AiProviderKind.openAiCompatible, label: Text('OpenAI-compatible')),
