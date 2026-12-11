@@ -53,6 +53,43 @@ class _SettingsDialogState extends State<_SettingsDialog> {
             IconButton(icon: const Icon(Icons.folder_open), onPressed: () => _browse(_ffprobe)),
           ]),
           const SizedBox(height: 16),
+          const SectionTitle('Updates'),
+          ListenableBuilder(
+            listenable: state,
+            builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Update automatically'),
+                subtitle: const Text('Presets install instantly. Engine updates apply next launch. '
+                    'You are only asked to download the app when the interface changes.',
+                    style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
+                value: state.settings.autoUpdate,
+                onChanged: (v) {
+                  state.settings.autoUpdate = v;
+                  state.saveSettings();
+                  setState(() {});
+                },
+              ),
+              Row(children: [
+                Expanded(
+                  child: Text(
+                    state.checkingUpdates
+                        ? 'Checking…'
+                        : state.lastUpdateCheck == null
+                            ? 'Not checked yet'
+                            : 'Last checked ${TimeOfDay.fromDateTime(state.lastUpdateCheck!).format(context)}',
+                    style: const TextStyle(fontSize: 12, color: AppColors.textMuted),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: state.checkingUpdates ? null : () => state.checkForUpdates(userInitiated: true),
+                  icon: const Icon(Icons.refresh, size: 16),
+                  label: const Text('Check now'),
+                ),
+              ]),
+            ]),
+          ),
+          const SizedBox(height: 16),
           const SectionTitle('AI provider'),
           Row(children: [
             const Expanded(child: Text('Sign out of the AI provider on this device.')),

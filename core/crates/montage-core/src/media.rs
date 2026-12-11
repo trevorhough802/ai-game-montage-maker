@@ -306,6 +306,7 @@ pub fn analyze_file(
         }
     }
     progress(0.05, "Analyzing video");
+    let started = std::time::Instant::now();
     let mut frames = 0u64;
     for frame in backend.frames(path, settings.sample_fps, settings.analysis_width, &info)? {
         if cancel.load(Ordering::Relaxed) {
@@ -315,9 +316,11 @@ pub fn analyze_file(
         analyzer.push_frame(&frame);
         frames += 1;
         if frames.is_multiple_of(25) {
+            // Speed as a multiple of real time: 10x = an hour of footage in 6 minutes.
+            let speed = frame.t / started.elapsed().as_secs_f64().max(0.001);
             progress(
                 0.05 + 0.95 * (frame.t / total).min(1.0) as f32,
-                "Analyzing video",
+                &format!("Analyzing video · {speed:.1}x realtime"),
             );
         }
     }

@@ -48,11 +48,16 @@ pub fn analyze_project(
         let path = project
             .resolve_media(id, project_path)
             .ok_or_else(|| Error::NotFound(format!("media file for '{id}' (use relink)")))?;
+        // "Stage · detail" -> "Stage (k/n) · detail" so the UI can show the
+        // stage and the speed separately.
         let sub = |p: f32, msg: &str| {
-            progress(
-                (k as f32 + p) / n,
-                &format!("{msg} ({}/{})", k + 1, ids.len()),
-            )
+            let (stage, detail) = msg.split_once(" · ").unwrap_or((msg, ""));
+            let mut text = format!("{stage} ({}/{})", k + 1, ids.len());
+            if !detail.is_empty() {
+                text.push_str(" · ");
+                text.push_str(detail);
+            }
+            progress((k as f32 + p) / n, &text)
         };
         let analyzer = Analyzer::new(preset.clone(), registry)?;
         let result = analyze_file(&backend, &path, analyzer, &sub, cancel);

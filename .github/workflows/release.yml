@@ -1,0 +1,140 @@
+name: Release
+
+# Push a tag like v0.2.0 (scripts/release.sh does it) to build every platform,
+# publish a GitHub release, and update the feed that installed apps check.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without the v (e.g. 0.2.0)"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  FLUTTER_VERSION: 3.38.5
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      build: ${{ steps.v.outputs.build }}
+      pubkey: ${{ steps.k.outputs.pubkey }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          if [ -n "${{ github.event.inputs.version }}" ]; then V="${{ github.event.inputs.version }}"; else V="${GITHUB_REF_NAME#v}"; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "build=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+      - id: k
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          pip install --quiet cryptography
+          echo "pubkey=$(python scripts/public_key.py)" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: meta
+    runs-on: windows-latest
+    env:
+      GMM_ENGINE_VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: core }
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, flutter-version: "${{ env.FLUTTER_VERSION }}", cache: true }
+      - run: .\scripts\build_core.ps1
+        shell: pwsh
+      - run: .\scripts\fetch_ffmpeg.ps1
+        shell: pwsh
+      - name: Build app
+        working-directory: app
+        run: >
+          flutter build windows --release
+          --build-name ${{ needs.meta.outputs.version }}
+          --build-number ${{ needs.meta.outputs.build }}
+          --dart-define=UPDATE_PUBLIC_KEY=${{ needs.meta.outputs.pubkey }}
+          --dart-define=ENGINE_ABI=1
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path app\build\windows\x64\runner\Release\* -DestinationPath dist\MontageMaker-windows-x64.zip
+          Copy-Item core\target\release\montage_ffi.dll dist\montage_ffi-windows-x64.dll
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: dist/ }
+
+  android:
+    needs: meta
+    runs-on: ubuntu-latest
+    env:
+      GMM_ENGINE_VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-linux-android,x86_64-linux-android" }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: core }
+      - run: cargo install cargo-ndk --locked
+      - run: |
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          scripts/build_core.sh android
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, flutter-version: "${{ env.FLUTTER_VERSION }}", cache: true }
+      - name: Build APKs
+        working-directory: app
+        run: >
+          flutter build apk --release --split-per-abi
+          --target-platform android-arm64,android-x64
+          --build-name ${{ needs.meta.outputs.version }}
+          --build-number ${{ needs.meta.outputs.build }}
+          --dart-define=UPDATE_PUBLIC_KEY=${{ needs.meta.outputs.pubkey }}
+          --dart-define=ENGINE_ABI=1
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist/MontageMaker-android-arm64.apk
+          cp app/build/app/outputs/flutter-apk/app-x86_64-release.apk dist/MontageMaker-android-x64.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: dist/ }
+
+  publish:
+    needs: [meta, windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: artifacts }
+      - name: Build and sign manifest
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          pip install --quiet cryptography
+          V=${{ needs.meta.outputs.version }}
+          python scripts/make_manifest.py \
+            --version "$V" --build ${{ needs.meta.outputs.build }} \
+            --min-build "$(python -c 'import json;print(json.load(open("release.json"))["min_supported_build"])')" \
+            --abi 1 \
+            --base-url "https://github.com/${{ github.repository }}/releases/download/v$V" \
+            --engine windows-x64=artifacts/windows/montage_ffi-windows-x64.dll \
+            --app windows-x64=artifacts/windows/MontageMaker-windows-x64.zip \
+            --app android-arm64=artifacts/android/MontageMaker-android-arm64.apk \
+            --app android-x64=artifacts/android/MontageMaker-android-x64.apk \
+            --presets presets --out dist
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=${{ needs.meta.outputs.version }}
+          gh release view "v$V" >/dev/null 2>&1 || gh release create "v$V" --title "Montage Maker $V" --generate-notes
+          gh release upload "v$V" dist/* --clobber
+

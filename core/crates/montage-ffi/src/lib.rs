@@ -40,6 +40,7 @@ struct JobState {
 struct Job {
     state: Mutex<JobState>,
     cancel: AtomicBool,
+    started: std::time::Instant,
 }
 
 struct State {
@@ -93,6 +94,7 @@ where
     let job = Arc::new(Job {
         state: Mutex::new(JobState::default()),
         cancel: AtomicBool::new(false),
+        started: std::time::Instant::now(),
     });
     JOBS.lock().unwrap().insert(id, job.clone());
     std::thread::Builder::new()
@@ -126,6 +128,7 @@ fn dispatch(method: &str, p: &Value) -> R {
     match method {
         "engine_info" => Ok(json!({
             "engine_version": montage_core::ENGINE_VERSION,
+            "engine_abi": montage_core::ENGINE_ABI,
             "os": hw::current_os(),
             "cpu_threads": hw::cpu_threads(),
             "project_extension": montage_core::project::PROJECT_EXTENSION,
@@ -344,7 +347,19 @@ fn dispatch(method: &str, p: &Value) -> R {
                 .cloned()
                 .ok_or("unknown job")?;
             let s = job.state.lock().unwrap();
-            let v = json!({"progress": s.progress, "message": s.message, "done": s.done, "result": s.result, "error": s.error});
+            let elapsed = job.started.elapsed().as_secs_f64();
+            // Simple linear estimate; only shown once there is enough signal.
+            let eta = (s.progress > 0.02 && !s.done)
+                .then(|| elapsed * (1.0 - s.progress as f64) / s.progress as f64);
+            let (stage, detail) = match s.message.split_once(" · ") {
+                Some((a, b)) => (a.to_string(), b.to_string()),
+                None => (s.message.clone(), String::new()),
+            };
+            let v = json!({
+                "progress": s.progress, "message": s.message, "stage": stage, "detail": detail,
+                "elapsed_s": elapsed, "eta_s": eta,
+                "done": s.done, "result": s.result, "error": s.error,
+            });
             if s.done {
                 drop(s);
                 JOBS.lock().unwrap().remove(&id);

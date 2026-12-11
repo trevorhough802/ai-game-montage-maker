@@ -1,0 +1,4 @@
+{
+  "_comment": "When the engine ABI (ENGINE_ABI in core/crates/montage-core/src/lib.rs) changes, set min_supported_build to the build number of that release so older apps are told a full update is required.",
+  "min_supported_build": 1
+}

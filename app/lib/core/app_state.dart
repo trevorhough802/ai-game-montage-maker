@@ -5,32 +5,50 @@
 // newer app version or a plugin added are carried through untouched when we
 // save, which is what makes projects portable between devices and versions.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:windows_taskbar/windows_taskbar.dart';
 
 import 'ai_service.dart';
 import 'engine.dart';
+import 'updater.dart';
 
 typedef Json = Map<String, dynamic>;
 
 Json _clone(Json j) => jsonDecode(jsonEncode(j)) as Json;
 
 class AppSettings {
-  AppSettings({this.ffmpegPath, this.ffprobePath, this.recent = const []});
+  AppSettings({this.ffmpegPath, this.ffprobePath, this.recent = const [], this.autoUpdate = true});
   String? ffmpegPath;
   String? ffprobePath;
   List<String> recent;
+  bool autoUpdate;
 
-  Json toJson() => {'ffmpeg': ffmpegPath, 'ffprobe': ffprobePath, 'recent': recent};
+  Json toJson() => {'ffmpeg': ffmpegPath, 'ffprobe': ffprobePath, 'recent': recent, 'auto_update': autoUpdate};
   static AppSettings fromJson(Json j) => AppSettings(
         ffmpegPath: j['ffmpeg'] as String?,
         ffprobePath: j['ffprobe'] as String?,
         recent: ((j['recent'] as List?) ?? const []).cast<String>(),
+        autoUpdate: j['auto_update'] as bool? ?? true,
       );
+}
+
+/// Live state of a long-running engine job, for progress meters.
+class JobProgress {
+  JobProgress({required this.title, this.jobId});
+  final String title;
+  int? jobId;
+  double fraction = 0;
+  String stage = 'Starting';
+  String detail = '';
+  Duration elapsed = Duration.zero;
+  Duration? eta;
 }
 
 class AppState extends ChangeNotifier {
@@ -57,10 +75,22 @@ class AppState extends ChangeNotifier {
   String? selectedBlurId;
 
   // Background job.
-  bool busy = false;
-  double progress = 0;
-  String progressMessage = '';
+  JobProgress? job;
+  bool get busy => job != null;
   String? lastError;
+
+  /// One-line notices (update installed, export finished...) shown as toasts.
+  final notices = StreamController<String>.broadcast();
+
+  // Updates.
+  UpdateService? updater;
+  int appBuild = 0;
+  String appVersion = '';
+  bool checkingUpdates = false;
+  DownloadProgress? download;
+  AppUpdateInfo? appUpdate;
+  String? engineStaged;
+  DateTime? lastUpdateCheck;
 
   final List<Json> _undo = [];
   final List<Json> _redo = [];
@@ -98,7 +128,21 @@ class AppState extends ChangeNotifier {
         settings = AppSettings.fromJson(jsonDecode(await settingsFile.readAsString()) as Json);
       } catch (_) {}
     }
+    try {
+      final info = await PackageInfo.fromPlatform();
+      appBuild = int.tryParse(info.buildNumber) ?? 0;
+      appVersion = info.version;
+    } catch (_) {}
+    // Load a hot-updated engine if one was downloaded; fall back to the
+    // bundled engine if it does not start.
+    engine.libraryPath = await UpdateService.prepareEngine(_supportDir.path);
     engineOk = await engine.available;
+    if (!engineOk && engine.libraryPath != null) {
+      await UpdateService.discardCurrentEngine(_supportDir.path);
+      engine.libraryPath = null;
+      engine.resetAvailability();
+      engineOk = await engine.available;
+    }
     engineError = engine.loadError;
     if (engineOk) {
       await engine.call('init', {
@@ -111,9 +155,46 @@ class AppState extends ChangeNotifier {
       await refreshPresets();
       // Hardware probing runs FFmpeg test encodes; don't block startup on it.
       refreshHardware();
+      updater = UpdateService(engine: engine, supportDir: _supportDir.path, appBuild: appBuild);
+      updater!.progress.listen((d) {
+        download = d;
+        notifyListeners();
+      });
+      if (settings.autoUpdate) {
+        // Give startup a moment, then update quietly in the background.
+        Future<void>.delayed(const Duration(seconds: 3), checkForUpdates);
+      }
     }
     ready = true;
     notifyListeners();
+  }
+
+  /// Check the update feeds and apply what can be applied right away.
+  Future<void> checkForUpdates({bool userInitiated = false}) async {
+    if (updater == null || checkingUpdates) return;
+    checkingUpdates = true;
+    notifyListeners();
+    try {
+      final r = await updater!.checkAndApply(currentEngineVersion: engineInfo?['engine_version'] as String?);
+      lastUpdateCheck = DateTime.now();
+      if (r.presetsUpdated.isNotEmpty) {
+        await refreshPresets();
+        notices.add('Updated ${r.presetsUpdated.join(', ')}');
+      }
+      if (r.engineStaged != null) {
+        engineStaged = r.engineStaged;
+        notices.add('Engine ${r.engineStaged} downloaded. It will be used next time you open the app.');
+      }
+      appUpdate = r.app;
+      if (userInitiated && !r.anything) {
+        notices.add(r.warnings.isEmpty ? 'You are up to date.' : r.warnings.first);
+      }
+    } catch (e) {
+      if (userInitiated) notices.add('Update check failed: $e');
+    } finally {
+      checkingUpdates = false;
+      notifyListeners();
+    }
   }
 
   /// Prefer an FFmpeg shipped next to the app executable.
@@ -396,31 +477,64 @@ class AppState extends ChangeNotifier {
 
   // ------------------------------------------------------------------- jobs
 
-  Future<void> _job(String method, Json params, void Function(dynamic result) onDone) async {
-    busy = true;
-    progress = 0;
-    progressMessage = 'Starting';
+  Future<bool> _job(String title, String method, Json params, void Function(dynamic result) onDone) async {
+    final j = JobProgress(title: title);
+    job = j;
     lastError = null;
+    _taskbar(0);
     notifyListeners();
+    var ok = false;
     try {
       await for (final u in engine.runJob(method, params)) {
-        progress = u.progress;
-        progressMessage = u.message;
+        j
+          ..jobId = u.jobId
+          ..fraction = u.progress
+          ..stage = u.stage.isEmpty ? j.stage : u.stage
+          ..detail = u.detail
+          ..elapsed = u.elapsed
+          ..eta = u.eta;
+        _taskbar(u.progress);
         if (u.done) {
           if (u.error != null) throw EngineException(u.error!);
           onDone(u.result);
+          ok = true;
         }
         notifyListeners();
       }
     } catch (e) {
-      lastError = e.toString();
+      lastError = e.toString() == 'cancelled' ? null : e.toString();
     } finally {
-      busy = false;
+      job = null;
+      _taskbar(null);
       notifyListeners();
     }
+    return ok;
   }
 
-  Future<void> analyze({String? mediaId}) => _job('job_analyze', {
+  void clearError() {
+    lastError = null;
+    notifyListeners();
+  }
+
+  Future<void> cancelJob() async {
+    final id = job?.jobId;
+    if (id != null) await engine.cancelJob(id);
+  }
+
+  /// Mirror job progress on the Windows taskbar button.
+  void _taskbar(double? fraction) {
+    if (!Platform.isWindows) return;
+    try {
+      if (fraction == null) {
+        WindowsTaskbar.setProgressMode(TaskbarProgressMode.noProgress);
+      } else {
+        WindowsTaskbar.setProgressMode(TaskbarProgressMode.normal);
+        WindowsTaskbar.setProgress((fraction * 1000).round(), 1000);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> analyze({String? mediaId}) => _job('Detecting highlights', 'job_analyze', {
         'project': project,
         'project_path': projectPath,
         'media_id': ?mediaId,
@@ -428,8 +542,9 @@ class AppState extends ChangeNotifier {
 
   Future<String?> export(String output) async {
     String? out;
-    await _job('job_export', {'project': project, 'project_path': projectPath, 'output': output},
+    await _job('Exporting montage', 'job_export', {'project': project, 'project_path': projectPath, 'output': output},
         (r) => out = (r as Json)['output'] as String?);
+    if (out != null) notices.add('Montage exported to $out');
     return out;
   }
 

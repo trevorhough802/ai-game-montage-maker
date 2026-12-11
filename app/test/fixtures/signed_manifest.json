@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "generated_at": "2026-12-11T22:18:00+00:00",
+  "app": {
+    "version": "0.2.0",
+    "build": 5,
+    "min_supported_build": 1,
+    "notes": "",
+    "downloads": {
+      "windows-x64": {
+        "url": "https://example.com/r/MontageMaker-windows-x64.zip",
+        "sha256": "257a4c075a4c2721970ffc7ef0380d0bf7329185de8f34ff9a6ac8336561c34c",
+        "size": 4
+      }
+    }
+  },
+  "engine": {
+    "version": "0.2.0",
+    "abi": 1,
+    "files": {
+      "windows-x64": {
+        "url": "https://example.com/r/montage_ffi-windows-x64.dll",
+        "sha256": "0329e5adb9cdc3e6a336533ffb81fb9587904f033ba2180880d90d9564cb23d4",
+        "size": 4
+      }
+    }
+  },
+  "presets": [
+    {
+      "id": "fortnite",
+      "name": "Fortnite",
+      "version": "2026.12.0",
+      "schema_version": 1,
+      "url": "https://example.com/r/preset-fortnite.json",
+      "sha256": "c8f3ae1af9191ad0db333443181a25a37eb7be59257acbb7bc039494ea277c8d",
+      "size": 4176
+    }
+  ]
+}

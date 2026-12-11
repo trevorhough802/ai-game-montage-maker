@@ -358,18 +358,25 @@ pub fn run(
         s
     });
     let stdout = child.stdout.take().unwrap();
+    let mut speed = String::new();
     for line in BufReader::new(stdout).lines().map_while(|l| l.ok()) {
         if cancel.load(Ordering::Relaxed) {
             let _ = child.kill();
             let _ = child.wait();
             return Err(Error::Other("cancelled".into()));
         }
+        if let Some(v) = line.strip_prefix("speed=") {
+            let v = v.trim();
+            if v != "N/A" {
+                speed = format!(" · {} realtime", v);
+            }
+        }
         if let Some(us) = line
             .strip_prefix("out_time_us=")
             .and_then(|v| v.trim().parse::<f64>().ok())
         {
             let p = (us / 1e6 / plan.duration_s.max(0.001)).clamp(0.0, 1.0) as f32;
-            progress(p, "Rendering");
+            progress(p, &format!("Rendering{speed}"));
         }
     }
     let status = child.wait().map_err(|e| Error::Media(e.to_string()))?;

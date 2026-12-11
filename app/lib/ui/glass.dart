@@ -2,6 +2,7 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
+import 'motion.dart';
 import 'theme.dart';
 
 /// Frosted "liquid glass" surface: backdrop blur, a translucent gradient fill,
@@ -95,32 +96,29 @@ class GlassButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final enabled = onPressed != null;
     final btn = AnimatedOpacity(
-      duration: const Duration(milliseconds: 150),
+      duration: Motion.fast,
       opacity: enabled ? 1 : 0.45,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(999),
-          onTap: onPressed,
-          child: Ink(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(999),
-              gradient: primary
-                  ? const LinearGradient(colors: [AppColors.accent, AppColors.accent2])
-                  : LinearGradient(colors: [Colors.white.withValues(alpha: 0.14), Colors.white.withValues(alpha: 0.06)]),
-              border: Border.all(color: AppColors.glassBorder, width: 0.8),
-              boxShadow: primary
-                  ? [BoxShadow(color: AppColors.accent.withValues(alpha: 0.45), blurRadius: 18)]
-                  : null,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (icon != null) ...[Icon(icon, size: 16, color: Colors.white), const SizedBox(width: 6)],
-                Text(label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: Colors.white)),
-              ],
-            ),
+      child: Hoverable(
+        onTap: onPressed,
+        radius: 999,
+        glow: primary ? AppColors.accent : Colors.white,
+        child: AnimatedContainer(
+          duration: Motion.medium,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            gradient: primary
+                ? const LinearGradient(colors: [AppColors.accent, AppColors.accent2])
+                : LinearGradient(colors: [Colors.white.withValues(alpha: 0.14), Colors.white.withValues(alpha: 0.06)]),
+            border: Border.all(color: AppColors.glassBorder, width: 0.8),
+            boxShadow: primary ? [BoxShadow(color: AppColors.accent.withValues(alpha: 0.45), blurRadius: 18)] : null,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[Icon(icon, size: 16, color: Colors.white), const SizedBox(width: 6)],
+              Text(label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: Colors.white)),
+            ],
           ),
         ),
       ),

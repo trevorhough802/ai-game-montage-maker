@@ -93,3 +93,17 @@ export and AI edit layer are implemented and tested end to end on synthetic
 footage. **The Fortnite screen regions and thresholds are first estimates and
 need tuning on real recordings**; the preset editor and `gmm analyze` exist for
 exactly that. See the [roadmap](docs/ROADMAP.md).
+
+## Releases and updates
+
+Releases are built by GitHub Actions. `scripts/release.sh 0.2.0` bumps versions, tags `v0.2.0` and pushes; `release.yml` then builds the Windows zip, the Android APKs and the engine library, and publishes them with a signed `manifest.json`.
+
+The app updates in three tiers, smallest first:
+
+| Tier | What | How it applies |
+|---|---|---|
+| Presets | `presets/*.json` | Pushing to `main` republishes them (`presets.yml`); apps install them instantly, keeping user edits. |
+| Engine | `montage_ffi` library (desktop) | Downloaded and verified in the background, swapped in on next launch. Only when the engine ABI matches. |
+| App | Full installer / APK | Offered when newer; required only when the build is below `release.json`'s `min_supported_build` or the engine ABI changed. |
+
+Every manifest is signed with Ed25519. One-time setup: run `python3 scripts/update_key.py`, add the printed private key as the `UPDATE_SIGNING_KEY` repository secret, and keep it out of the repo. Builds embed the public key automatically.

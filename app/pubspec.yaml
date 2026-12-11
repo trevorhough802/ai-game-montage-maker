@@ -44,6 +44,13 @@ dependencies:
   media_kit_video: ^2.0.1
   media_kit_libs_video: ^1.0.7
   flutter_acrylic: ^1.1.4
+  crypto: ^3.0.8
+  cryptography: ^2.9.0
+  url_launcher: ^6.3.2
+  desktop_drop: ^0.8.4
+  flutter_animate: ^4.5.2
+  windows_taskbar: ^1.1.2
+  package_info_plus: ^10.2.2
 
 dev_dependencies:
   flutter_test:

@@ -1,0 +1,38 @@
+name: Publish presets
+
+# Presets are data, so they ship on their own: edit presets/*.json on main and
+# every installed app downloads the new version on its next update check.
+on:
+  push:
+    branches: [main]
+    paths: ["presets/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  presets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Validate presets
+        working-directory: core
+        run: cargo test -p montage-core preset
+      - name: Build presets feed
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          pip install --quiet cryptography
+          python scripts/make_manifest.py --version 0.0.0 --build 0 --min-build 0 --abi 1 \
+            --base-url "https://github.com/${{ github.repository }}/releases/download/presets" \
+            --presets presets --out dist
+          mv dist/manifest.json dist/presets-manifest.json
+          [ -f dist/manifest.json.sig ] && mv dist/manifest.json.sig dist/presets-manifest.json.sig || true
+      - name: Publish to the presets release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view presets >/dev/null 2>&1 || gh release create presets --prerelease --title "Game presets (live)" --notes "Always-current game presets. Apps download these automatically."
+          gh release upload presets dist/* --clobber

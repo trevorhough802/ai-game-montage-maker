@@ -40,4 +40,14 @@ pub mod version;
 pub use error::{Error, Result};
 
 /// Version of the engine, reported to the UI and written into projects.
-pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const ENGINE_VERSION: &str = match option_env!("GMM_ENGINE_VERSION") {
+    // Release builds stamp the tag version; local builds use Cargo.toml.
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
+/// Version of the app <-> engine protocol (the JSON methods in `montage-ffi`).
+/// The app only loads a downloaded engine whose ABI matches its own, so an
+/// engine can be hot-updated without reinstalling the app as long as this
+/// number does not change. Bump it on any breaking change to the methods.
+pub const ENGINE_ABI: u32 = 1;

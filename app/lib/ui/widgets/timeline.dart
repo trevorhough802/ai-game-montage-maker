@@ -1,13 +1,25 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_animate/flutter_animate.dart';
 
 import '../app_scope.dart';
+import '../motion.dart';
 import '../theme.dart';
 
 /// The montage timeline: one card per clip, width proportional to length.
-/// Drag to reorder; click to select; the color shows how big the play was.
-class TimelineStrip extends StatelessWidget {
+/// Drag to reorder; click to select; Ctrl+scroll to zoom; the color shows how
+/// big the play was.
+class TimelineStrip extends StatefulWidget {
   const TimelineStrip({super.key, this.pixelsPerSecond = 14});
   final double pixelsPerSecond;
+
+  @override
+  State<TimelineStrip> createState() => _TimelineStripState();
+}
+
+class _TimelineStripState extends State<TimelineStrip> {
+  late double pixelsPerSecond = widget.pixelsPerSecond;
 
   Color _scoreColor(num score) {
     if (score >= 50) return AppColors.hot;
@@ -24,7 +36,13 @@ class TimelineStrip extends StatelessWidget {
         child: Text('No clips yet. Run detection, or add moments from the list.', style: TextStyle(color: AppColors.textMuted)),
       );
     }
-    return ReorderableListView.builder(
+    return Listener(
+      onPointerSignal: (e) {
+        if (e is PointerScrollEvent && HardwareKeyboard.instance.isControlPressed) {
+          setState(() => pixelsPerSecond = (pixelsPerSecond * (e.scrollDelta.dy > 0 ? 0.9 : 1.1)).clamp(4.0, 60.0));
+        }
+      },
+      child: ReorderableListView.builder(
       scrollDirection: Axis.horizontal,
       buildDefaultDragHandles: false,
       itemCount: clips.length,
@@ -39,10 +57,14 @@ class TimelineStrip extends StatelessWidget {
         return ReorderableDragStartListener(
           key: ValueKey('${c['id']}-${c['media_id']}-${c['in_s']}'),
           index: i,
-          child: GestureDetector(
+          child: Hoverable(
             onTap: () => state.selectClip(c['id'] as String),
+            glow: color,
+            radius: 12,
+            hoverScale: 1.04,
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
+              duration: Motion.medium,
+              curve: Motion.curve,
               width: (len * pixelsPerSecond).clamp(90.0, 600.0),
               margin: const EdgeInsets.symmetric(horizontal: 3, vertical: 6),
               padding: const EdgeInsets.all(8),
@@ -63,9 +85,10 @@ class TimelineStrip extends StatelessWidget {
                 ]),
               ]),
             ),
-          ),
+          ).animate().fadeIn(delay: (40 * i).ms, duration: 250.ms).slideX(begin: 0.15, end: 0, curve: Motion.curve),
         );
       },
+      ),
     );
   }
 }
@@ -92,7 +115,10 @@ class MomentsList extends StatelessWidget {
         final inTimeline = used.contains('${m['media_id']}/${m['id']}');
         final combos = ((m['combos'] as List?) ?? const []).isNotEmpty;
         return ListTile(
+          key: ValueKey('${m['media_id']}/${m['id']}'),
           dense: true,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          hoverColor: Colors.white.withValues(alpha: 0.06),
           contentPadding: const EdgeInsets.symmetric(horizontal: 4),
           leading: CircleAvatar(
             radius: 14,
@@ -112,7 +138,7 @@ class MomentsList extends StatelessWidget {
             final clip = state.timeline.where((c) => (c['moment_ids'] as List?)?.contains(m['id']) == true && c['media_id'] == m['media_id']).firstOrNull;
             if (clip != null) state.selectClip(clip['id'] as String);
           },
-        );
+        ).animate().fadeIn(delay: (35 * i).clamp(0, 600).ms, duration: 260.ms).slideY(begin: 0.2, end: 0, curve: Motion.curve);
       },
     );
   }
