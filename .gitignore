@@ -24,3 +24,7 @@ app/windows/flutter/ephemeral/
 
 .DS_Store
 Thumbs.db
+
+# Native dependency builds
+.build/
+app/windows/ffmpeg/

@@ -272,7 +272,7 @@ class _HardwareCard extends StatelessWidget {
             _row(Icons.developer_board, 'GPU', gpus.isEmpty ? 'No NVIDIA GPU found' : gpus.join(', ')),
             _row(Icons.download, 'Decode', decoder == null ? 'CPU' : '$decoder'),
             _row(Icons.upload, 'Encode',
-                best == null ? 'None (install FFmpeg)' : '${best['ffmpeg_name']}${best['hardware'] == true ? '' : ' (CPU)'}'),
+                best == null ? 'FFmpeg missing (reinstall the app)' : '${best['ffmpeg_name']}${best['hardware'] == true ? '' : ' (CPU)'}'),
             for (final n in ((hw['notes'] as List?) ?? const []).cast<String>().take(3))
               Padding(
                   padding: const EdgeInsets.only(top: 4),

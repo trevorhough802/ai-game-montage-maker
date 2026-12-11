@@ -62,10 +62,20 @@ jobs:
           --build-number ${{ needs.meta.outputs.build }}
           --dart-define=UPDATE_PUBLIC_KEY=${{ needs.meta.outputs.pubkey }}
           --dart-define=ENGINE_ABI=1
+      - name: Verify bundle
+        shell: pwsh
+        run: |
+          $r = "app\build\windows\x64\runner\Release"
+          foreach ($f in "montage_maker.exe","montage_ffi.dll","ffmpeg.exe","ffprobe.exe","vcruntime140.dll","msvcp140.dll") {
+            if (-not (Test-Path "$r\$f")) { Write-Error "Missing $f in the app bundle"; exit 1 }
+          }
       - name: Package
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
+          choco install innosetup -y --no-progress | Out-Null
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=${{ needs.meta.outputs.version }}" "/DSourceDir=$PWD\app\build\windows\x64\runner\Release" "/DOutputDir=$PWD\dist" app\windows\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path app\build\windows\x64\runner\Release\* -DestinationPath dist\MontageMaker-windows-x64.zip
           Copy-Item core\target\release\montage_ffi.dll dist\montage_ffi-windows-x64.dll
       - uses: actions/upload-artifact@v4
@@ -88,6 +98,22 @@ jobs:
       - run: |
           export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           scripts/build_core.sh android
+      - name: Cache Android FFmpeg
+        id: ffcache
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/android/app/src/main/jniLibs/arm64-v8a/libffmpeg.so
+            app/android/app/src/main/jniLibs/arm64-v8a/libffprobe.so
+            app/android/app/src/main/jniLibs/x86_64/libffmpeg.so
+            app/android/app/src/main/jniLibs/x86_64/libffprobe.so
+          key: ffmpeg-android-${{ hashFiles('scripts/build_ffmpeg_android.sh') }}
+      - name: Build FFmpeg for Android (MediaCodec + x264)
+        if: steps.ffcache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get install -y --no-install-recommends nasm pkg-config
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          scripts/build_ffmpeg_android.sh
       - uses: subosito/flutter-action@v2
         with: { channel: stable, flutter-version: "${{ env.FLUTTER_VERSION }}", cache: true }
       - name: Build APKs
@@ -99,6 +125,11 @@ jobs:
           --build-number ${{ needs.meta.outputs.build }}
           --dart-define=UPDATE_PUBLIC_KEY=${{ needs.meta.outputs.pubkey }}
           --dart-define=ENGINE_ABI=1
+      - name: Verify FFmpeg is in the APKs
+        run: |
+          for apk in app/build/app/outputs/flutter-apk/app-*-release.apk; do
+            unzip -l "$apk" | grep -q 'lib/.*/libffmpeg.so' || { echo "::error::$apk has no bundled FFmpeg"; exit 1; }
+          done
       - name: Package
         run: |
           mkdir -p dist
@@ -126,7 +157,7 @@ jobs:
             --abi 1 \
             --base-url "https://github.com/${{ github.repository }}/releases/download/v$V" \
             --engine windows-x64=artifacts/windows/montage_ffi-windows-x64.dll \
-            --app windows-x64=artifacts/windows/MontageMaker-windows-x64.zip \
+            --app windows-x64=artifacts/windows/MontageMaker-windows-x64-setup.exe \
             --app android-arm64=artifacts/android/MontageMaker-android-arm64.apk \
             --app android-x64=artifacts/android/MontageMaker-android-x64.apk \
             --presets presets --out dist

@@ -115,9 +115,17 @@ else()
   message(WARNING "montage_ffi.dll not found. Run scripts/build_core.ps1 first.")
 endif()
 
-# Optional: FFmpeg with NVENC/QSV/AMF placed in app/windows/ffmpeg/ by
-# scripts/fetch_ffmpeg.ps1 is shipped next to the executable.
+# FFmpeg with NVENC/QSV/AMF placed in app/windows/ffmpeg/ by
+# scripts/fetch_ffmpeg.ps1 is shipped next to the executable. Release builds
+# require it (see the "Verify bundle" step in release.yml).
 file(GLOB MONTAGE_FFMPEG_BINS "${CMAKE_CURRENT_SOURCE_DIR}/ffmpeg/*.exe" "${CMAKE_CURRENT_SOURCE_DIR}/ffmpeg/*.dll")
 if(MONTAGE_FFMPEG_BINS)
   install(FILES ${MONTAGE_FFMPEG_BINS} DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
 endif()
+
+# Ship the Visual C++ runtime next to the app so a fresh Windows install needs
+# nothing else (no "VCRUNTIME140.dll was not found" on first launch).
+set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION "${CMAKE_INSTALL_PREFIX}")
+set(CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT Runtime)
+set(CMAKE_INSTALL_UCRT_LIBRARIES FALSE)  # part of Windows 10 and later
+include(InstallRequiredSystemLibraries)

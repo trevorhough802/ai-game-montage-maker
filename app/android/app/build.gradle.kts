@@ -30,6 +30,14 @@ android {
         versionName = flutter.versionName
     }
 
+    // Extract native libraries to disk so the bundled FFmpeg executables
+    // (libffmpeg.so / libffprobe.so) can be run as processes.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.

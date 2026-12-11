@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -200,10 +201,19 @@ class AppState extends ChangeNotifier {
   /// Prefer an FFmpeg shipped next to the app executable.
   Future<Json> _bundledFfmpeg() async {
     if (settings.ffmpegPath != null) return {};
-    final dir = p.dirname(Platform.resolvedExecutable);
-    final exe = Platform.isWindows ? '.exe' : '';
-    final ff = File(p.join(dir, 'ffmpeg$exe'));
-    final fp = File(p.join(dir, 'ffprobe$exe'));
+    final File ff, fp;
+    if (Platform.isAndroid) {
+      // Shipped inside the APK as native libraries (see build_ffmpeg_android.sh).
+      final dir = await const MethodChannel('gmm/platform').invokeMethod<String>('nativeLibraryDir');
+      if (dir == null) return {};
+      ff = File(p.join(dir, 'libffmpeg.so'));
+      fp = File(p.join(dir, 'libffprobe.so'));
+    } else {
+      final dir = p.dirname(Platform.resolvedExecutable);
+      final exe = Platform.isWindows ? '.exe' : '';
+      ff = File(p.join(dir, 'ffmpeg$exe'));
+      fp = File(p.join(dir, 'ffprobe$exe'));
+    }
     return {
       if (await ff.exists()) 'ffmpeg': ff.path,
       if (await fp.exists()) 'ffprobe': fp.path,
