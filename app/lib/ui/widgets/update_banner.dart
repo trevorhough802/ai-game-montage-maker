@@ -23,33 +23,25 @@ class UpdateStrip extends StatelessWidget {
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         if (dl != null)
           Padding(
-            padding: const EdgeInsets.only(top: 8),
+            padding: const EdgeInsets.only(top: Space.sm),
             child: Align(alignment: Alignment.centerRight, child: DownloadPill(download: dl)),
           ).animate().fadeIn(duration: 200.ms),
         if (app != null)
           Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: GlassPanel(
-              tint: app.required ? AppColors.hot : AppColors.accent2,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              radius: 14,
-              child: Row(children: [
-                Icon(app.required ? Icons.system_update_alt : Icons.new_releases_outlined,
-                    color: app.required ? AppColors.hot : AppColors.accent2),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(app.required
-                      ? 'Montage Maker ${app.version} is required for the latest engine and presets.'
-                      : 'Montage Maker ${app.version} is available with interface improvements.'),
-                ),
-                if (app.url != null)
-                  GlassButton(
-                    label: 'Download',
-                    icon: Icons.download,
-                    primary: app.required,
-                    onPressed: () => launchUrl(Uri.parse(app.url!), mode: LaunchMode.externalApplication),
-                  ),
-              ]),
+            padding: const EdgeInsets.only(top: Space.sm),
+            child: NoticeBar(
+              icon: app.required ? Icons.system_update_alt_rounded : Icons.auto_awesome_outlined,
+              color: app.required ? AppColors.gold : AppColors.accent,
+              message: app.required
+                  ? 'Montage Maker ${app.version} is needed for the latest engine and presets.'
+                  : 'Montage Maker ${app.version} is available.',
+              action: app.url == null
+                  ? null
+                  : GlassButton(
+                      label: app.required ? 'Update Now' : 'Update',
+                      primary: true,
+                      onPressed: () => launchUrl(Uri.parse(app.url!), mode: LaunchMode.externalApplication),
+                    ),
             ),
           ).animate().fadeIn(duration: 250.ms).slideY(begin: -0.2, end: 0, curve: Curves.easeOutCubic),
       ]),

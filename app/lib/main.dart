@@ -69,10 +69,7 @@ class _MontageAppState extends State<MontageApp> {
     _notices = state.notices.stream.listen((text) {
       _messenger.currentState?.showSnackBar(SnackBar(
         content: Text(text),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: const Color(0xE6181B2B),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        width: 520,
+        width: 460,
         duration: const Duration(seconds: 4),
       ));
     });
@@ -98,7 +95,7 @@ class _MontageAppState extends State<MontageApp> {
           child: ListenableBuilder(
             listenable: state,
             builder: (context, _) {
-              if (!state.ready) return const Center(child: CircularProgressIndicator());
+              if (!state.ready) return const Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)));
               return AnimatedSwitcher(
                 duration: Motion.slow,
                 transitionBuilder: fadeScaleTransition,

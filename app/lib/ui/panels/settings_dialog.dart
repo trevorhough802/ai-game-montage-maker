@@ -36,33 +36,16 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     return AlertDialog(
       title: const Text('Settings'),
       content: SizedBox(
-        width: 520,
+        width: 480,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const SectionTitle('FFmpeg'),
-          const Text('Leave blank to use the FFmpeg bundled with the app or on your PATH. '
-              'For NVIDIA NVENC on Windows use a build with NVENC enabled (the gyan.dev or BtbN full builds).',
-              style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
-          const SizedBox(height: 8),
-          Row(children: [
-            Expanded(child: TextField(controller: _ffmpeg, decoration: const InputDecoration(labelText: 'ffmpeg'))),
-            IconButton(icon: const Icon(Icons.folder_open), onPressed: () => _browse(_ffmpeg)),
-          ]),
-          const SizedBox(height: 8),
-          Row(children: [
-            Expanded(child: TextField(controller: _ffprobe, decoration: const InputDecoration(labelText: 'ffprobe'))),
-            IconButton(icon: const Icon(Icons.folder_open), onPressed: () => _browse(_ffprobe)),
-          ]),
-          const SizedBox(height: 16),
           const SectionTitle('Updates'),
           ListenableBuilder(
             listenable: state,
             builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Update automatically'),
-                subtitle: const Text('Presets install instantly. Engine updates apply next launch. '
-                    'You are only asked to download the app when the interface changes.',
-                    style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
+                title: Text('Update automatically', style: AppText.callout.copyWith(fontWeight: FontWeight.w500)),
+                subtitle: Text('Presets install instantly and engine updates apply on next launch.', style: AppText.footnote),
                 value: state.settings.autoUpdate,
                 onChanged: (v) {
                   state.settings.autoUpdate = v;
@@ -78,23 +61,47 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                         : state.lastUpdateCheck == null
                             ? 'Not checked yet'
                             : 'Last checked ${TimeOfDay.fromDateTime(state.lastUpdateCheck!).format(context)}',
-                    style: const TextStyle(fontSize: 12, color: AppColors.textMuted),
+                    style: AppText.footnote,
                   ),
                 ),
                 TextButton.icon(
                   onPressed: state.checkingUpdates ? null : () => state.checkForUpdates(userInitiated: true),
-                  icon: const Icon(Icons.refresh, size: 16),
-                  label: const Text('Check now'),
+                  icon: const Icon(Icons.refresh_rounded, size: 16),
+                  label: const Text('Check Now'),
                 ),
               ]),
             ]),
           ),
-          const SizedBox(height: 16),
-          const SectionTitle('AI provider'),
+          const SizedBox(height: Space.lg),
+          const SectionTitle('Assistant'),
           Row(children: [
-            const Expanded(child: Text('Sign out of the AI provider on this device.')),
-            TextButton(onPressed: () => state.ai.signOut(), child: const Text('Sign out')),
+            Expanded(child: Text('Sign out of the AI provider on this device.', style: AppText.callout)),
+            GlassButton(label: 'Sign Out', kind: ButtonKind.plain, onPressed: () => state.ai.signOut()),
           ]),
+          const SizedBox(height: Space.md),
+          Theme(
+            data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+            child: ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: EdgeInsets.zero,
+              title: Text('ADVANCED', style: AppText.label),
+              iconColor: AppColors.textMuted,
+              collapsedIconColor: AppColors.textMuted,
+              children: [
+                Text('FFmpeg is included with the app. Only set these to use a different build.', style: AppText.footnote),
+                const SizedBox(height: Space.sm),
+                Row(children: [
+                  Expanded(child: TextField(controller: _ffmpeg, decoration: const InputDecoration(labelText: 'ffmpeg path'))),
+                  ToolbarButton(icon: Icons.folder_open_rounded, tooltip: 'Browse', onPressed: () => _browse(_ffmpeg)),
+                ]),
+                const SizedBox(height: Space.sm),
+                Row(children: [
+                  Expanded(child: TextField(controller: _ffprobe, decoration: const InputDecoration(labelText: 'ffprobe path'))),
+                  ToolbarButton(icon: Icons.folder_open_rounded, tooltip: 'Browse', onPressed: () => _browse(_ffprobe)),
+                ]),
+              ],
+            ),
+          ),
         ]),
       ),
       actions: [

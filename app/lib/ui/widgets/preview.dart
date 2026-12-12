@@ -7,6 +7,8 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../core/app_state.dart';
 import '../app_scope.dart';
+import '../glass.dart';
+import '../motion.dart';
 import '../theme.dart';
 
 /// Video preview for the selected clip, with blur regions drawn on top.
@@ -104,8 +106,10 @@ class PreviewPaneState extends State<PreviewPane> {
     final clip = state.timeline.where((c) => c['id'] == state.selectedClipId).firstOrNull;
 
     if (clip == null) {
-      return const Center(
-        child: Text('Select a clip on the timeline to preview it.', style: TextStyle(color: AppColors.textMuted)),
+      return const EmptyState(
+        icon: Icons.play_circle_outline_rounded,
+        title: 'Nothing to preview',
+        message: 'Select a clip on the timeline to watch it here.',
       );
     }
 
@@ -120,7 +124,7 @@ class PreviewPaneState extends State<PreviewPane> {
           child: AspectRatio(
             aspectRatio: _aspect(state),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(Radii.md),
               child: LayoutBuilder(builder: (context, box) {
                 final size = box.biggest;
                 Rect toRect(Json r) => Rect.fromLTWH((r['x'] as num) * size.width, (r['y'] as num) * size.height,
@@ -165,9 +169,15 @@ class PreviewPaneState extends State<PreviewPane> {
                           );
                         },
                         child: Container(
-                          color: Colors.black26,
+                          color: Colors.black.withValues(alpha: 0.3),
                           child: _dragRect == null
-                              ? const Center(child: Text('Drag to draw a blur region', style: TextStyle(color: Colors.white)))
+                              ? Center(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                    decoration: ShapeDecoration(color: const Color(0xCC14161D), shape: continuous(Radii.pill)),
+                                    child: Text('Drag across the video to blur an area', style: AppText.callout),
+                                  ),
+                                )
                               : CustomPaint(painter: _DashedRect(_dragRect!)),
                         ),
                       ),
@@ -178,7 +188,7 @@ class PreviewPaneState extends State<PreviewPane> {
           ),
         ),
       ),
-      const SizedBox(height: 8),
+      const SizedBox(height: Space.md),
       _Transport(
         player: _player,
         position: _position,
@@ -220,7 +230,7 @@ class _BlurBox extends StatelessWidget {
             child: IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  border: Border.all(color: selected ? AppColors.accent2 : Colors.white38, width: selected ? 2 : 1),
+                  border: Border.all(color: selected ? AppColors.accent : Colors.white38, width: selected ? 2 : 1),
                 ),
               ),
             ),
@@ -235,7 +245,7 @@ class _BlurBox extends StatelessWidget {
                 child: Container(
                   width: 14,
                   height: 14,
-                  decoration: BoxDecoration(color: AppColors.accent2, borderRadius: BorderRadius.circular(4)),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(4), boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 4)]),
                 ),
               ),
             ),
@@ -250,11 +260,11 @@ class _DashedRect extends CustomPainter {
   final Rect rect;
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawRect(rect, Paint()..color = AppColors.accent2.withValues(alpha: 0.18));
+    canvas.drawRect(rect, Paint()..color = AppColors.accent.withValues(alpha: 0.18));
     canvas.drawRect(
         rect,
         Paint()
-          ..color = AppColors.accent2
+          ..color = AppColors.accent
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.5);
   }
@@ -284,29 +294,48 @@ class _Transport extends StatelessWidget {
     return Row(children: [
       StreamBuilder<bool>(
         stream: player.stream.playing,
-        builder: (_, snap) => IconButton(
-          tooltip: 'Play / pause (Space)',
-          icon: Icon(snap.data == true ? Icons.pause_circle : Icons.play_circle, size: 30),
-          onPressed: player.playOrPause,
-        ),
+        builder: (_, snap) {
+          final playing = snap.data == true;
+          return Tooltip(
+            message: playing ? 'Pause  (Space)' : 'Play  (Space)',
+            child: Hoverable(
+              onTap: player.playOrPause,
+              radius: Radii.pill,
+              pressScale: 0.9,
+              child: Container(
+                width: 36,
+                height: 36,
+                decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                child: AnimatedSwitcher(
+                  duration: Motion.fast,
+                  transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
+                  child: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                      key: ValueKey(playing), size: 22, color: AppColors.background),
+                ),
+              ),
+            ),
+          );
+        },
       ),
-      Text(_fmt(position), style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()])),
+      const SizedBox(width: Space.md),
+      Text(_fmt(position), style: AppText.mono),
       Expanded(
-        child: Slider(
-          min: inS,
-          max: outS,
-          value: position.clamp(inS, outS),
-          onChanged: (v) => player.seek(Duration(milliseconds: (v * 1000).round())),
+        child: SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            trackHeight: 3,
+            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6, elevation: 2),
+          ),
+          child: Slider(
+            min: inS,
+            max: outS,
+            value: position.clamp(inS, outS),
+            onChanged: (v) => player.seek(Duration(milliseconds: (v * 1000).round())),
+          ),
         ),
       ),
-      Text(_fmt(outS), style: const TextStyle(color: AppColors.textMuted)),
-      const SizedBox(width: 8),
-      IconButton(
-        tooltip: 'Draw a blur region (B)',
-        isSelected: drawMode,
-        icon: const Icon(Icons.blur_on),
-        onPressed: onDraw,
-      ),
+      Text(_fmt(outS), style: AppText.mono.copyWith(color: AppColors.textFaint)),
+      const SizedBox(width: Space.sm),
+      ToolbarButton(icon: Icons.blur_on_rounded, tooltip: 'Draw a blur region  (B)', selected: drawMode, onPressed: onDraw),
     ]);
   }
 }

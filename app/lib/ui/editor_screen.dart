@@ -141,25 +141,22 @@ class _EditorScreenState extends State<EditorScreen> {
             onDragDone: (d) => _addMedia(state, d.files.map((f) => f.path).where(isVideoPath).toList()),
             child: SafeArea(
             child: Padding(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(Space.md),
               child: Column(children: [
-                _TopBar(onAddMedia: () => _addMedia(state), onPalette: () => _palette(state))
+                _TopBar(onAddMedia: () => _addMedia(state), onPalette: () => _palette(state), onExport: () => _export(state))
                     .animate()
                     .fadeIn(duration: 300.ms)
                     .slideY(begin: -0.3, end: 0, curve: Motion.curve),
                 const UpdateStrip(),
                 if (_missing.isNotEmpty)
                   Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: GlassPanel(
-                      tint: AppColors.gold,
-                      child: Row(children: [
-                        const Icon(Icons.link_off, color: AppColors.gold),
-                        const SizedBox(width: 8),
-                        Expanded(child: Text('${_missing.length} recording(s) are not on this device yet. '
-                            'Point to the folder that has them and they will be matched automatically.')),
-                        GlassButton(label: 'Find recordings', onPressed: () => _relink(state)),
-                      ]),
+                    padding: const EdgeInsets.only(top: Space.sm),
+                    child: NoticeBar(
+                      icon: Icons.link_off_rounded,
+                      color: AppColors.gold,
+                      message: '${_missing.length} recording${_missing.length == 1 ? ' is' : 's are'} not on this device. '
+                          'Choose the folder that has them and they will be matched automatically.',
+                      action: GlassButton(label: 'Locate…', onPressed: () => _relink(state)),
                     ),
                   ),
                 AnimatedSize(
@@ -174,7 +171,7 @@ class _EditorScreenState extends State<EditorScreen> {
                     child: state.job != null
                         ? Padding(
                             key: const ValueKey('job'),
-                            padding: const EdgeInsets.only(top: 8),
+                            padding: const EdgeInsets.only(top: Space.sm),
                             child: JobProgressCard(job: state.job!, onCancel: state.cancelJob),
                           )
                         : state.lastError != null
@@ -191,12 +188,11 @@ class _EditorScreenState extends State<EditorScreen> {
           bottomNavigationBar: wide
               ? null
               : NavigationBar(
-                  backgroundColor: Colors.black.withValues(alpha: 0.3),
                   selectedIndex: _mobileTab,
                   onDestinationSelected: (i) => setState(() => _mobileTab = i),
                   destinations: const [
-                    NavigationDestination(icon: Icon(Icons.local_fire_department), label: 'Moments'),
-                    NavigationDestination(icon: Icon(Icons.tune), label: 'Edit'),
+                    NavigationDestination(icon: Icon(Icons.bolt_rounded), label: 'Moments'),
+                    NavigationDestination(icon: Icon(Icons.tune_rounded), label: 'Edit'),
                   ],
                 ),
         ),
@@ -204,38 +200,59 @@ class _EditorScreenState extends State<EditorScreen> {
     );
   }
 
-  Widget _wideLayout() => Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        SizedBox(
-          width: 280,
-          child: GlassPanel(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: const [
-              SectionTitle('Moments'),
-              Expanded(child: MomentsList()),
-            ]),
-          ),
-        ).animate().fadeIn(delay: 80.ms, duration: 350.ms).slideX(begin: -0.06, end: 0, curve: Motion.curve),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(children: [
-            Expanded(child: GlassPanel(child: PreviewPane(key: _previewKey))),
-            const SizedBox(height: 12),
-            const SizedBox(height: 120, child: GlassPanel(padding: EdgeInsets.all(6), child: TimelineStrip())),
+  Widget _wideLayout() {
+    final state = AppScope.of(context);
+    return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SizedBox(
+        width: 272,
+        child: GlassPanel(
+          padding: const EdgeInsets.fromLTRB(Space.md, Space.sm, Space.sm, Space.sm),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Padding(
+              padding: const EdgeInsets.only(left: Space.xs),
+              child: PanelHeader(title: 'Moments', count: state.moments.isEmpty ? null : state.moments.length),
+            ),
+            const SizedBox(height: Space.xs),
+            const Expanded(child: MomentsList()),
           ]),
-        ).animate().fadeIn(delay: 140.ms, duration: 350.ms).scale(begin: const Offset(0.98, 0.98), curve: Motion.curve),
-        const SizedBox(width: 12),
-        const SizedBox(width: 340, child: GlassPanel(child: Inspector()))
-            .animate()
-            .fadeIn(delay: 200.ms, duration: 350.ms)
-            .slideX(begin: 0.06, end: 0, curve: Motion.curve),
-      ]);
+        ),
+      ).animate().fadeIn(delay: 60.ms, duration: 400.ms).slideX(begin: -0.04, end: 0, curve: Motion.emphasized),
+      const SizedBox(width: Space.md),
+      Expanded(
+        child: Column(children: [
+          Expanded(child: GlassPanel(padding: const EdgeInsets.all(Space.md), child: PreviewPane(key: _previewKey))),
+          const SizedBox(height: Space.md),
+          SizedBox(
+            height: 132,
+            child: GlassPanel(
+              padding: const EdgeInsets.fromLTRB(Space.md, Space.xs, Space.md, Space.sm),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                PanelHeader(
+                  title: 'Timeline',
+                  actions: [Text('Drag to reorder  ·  Ctrl + scroll to zoom', style: AppText.caption.copyWith(color: AppColors.textFaint))],
+                ),
+                const Expanded(child: TimelineStrip()),
+              ]),
+            ),
+          ),
+        ]),
+      ).animate().fadeIn(delay: 120.ms, duration: 400.ms).scale(begin: const Offset(0.985, 0.985), curve: Motion.emphasized),
+      const SizedBox(width: Space.md),
+      const SizedBox(width: 332, child: GlassPanel(padding: EdgeInsets.all(Space.md), child: Inspector()))
+          .animate()
+          .fadeIn(delay: 180.ms, duration: 400.ms)
+          .slideX(begin: 0.04, end: 0, curve: Motion.emphasized),
+    ]);
+  }
 
   Widget _narrowLayout() => Column(children: [
-        AspectRatio(aspectRatio: 16 / 10, child: GlassPanel(padding: const EdgeInsets.all(6), child: PreviewPane(key: _previewKey))),
-        const SizedBox(height: 8),
-        const SizedBox(height: 96, child: GlassPanel(padding: EdgeInsets.all(4), child: TimelineStrip(pixelsPerSecond: 8))),
-        const SizedBox(height: 8),
+        AspectRatio(aspectRatio: 16 / 10, child: GlassPanel(padding: const EdgeInsets.all(Space.sm), child: PreviewPane(key: _previewKey))),
+        const SizedBox(height: Space.sm),
+        const SizedBox(height: 96, child: GlassPanel(padding: EdgeInsets.all(Space.xs), child: TimelineStrip(pixelsPerSecond: 8))),
+        const SizedBox(height: Space.sm),
         Expanded(
           child: GlassPanel(
+            padding: const EdgeInsets.all(Space.md),
             child: IndexedStack(index: _mobileTab, children: const [MomentsList(), Inspector()]),
           ),
         ),
@@ -243,81 +260,117 @@ class _EditorScreenState extends State<EditorScreen> {
 }
 
 class _TopBar extends StatelessWidget {
-  const _TopBar({required this.onAddMedia, required this.onPalette});
+  const _TopBar({required this.onAddMedia, required this.onPalette, required this.onExport});
   final VoidCallback onAddMedia;
   final VoidCallback onPalette;
+  final VoidCallback onExport;
 
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     final name = state.project?['name'] as String? ?? p.basenameWithoutExtension(state.projectPath ?? '');
     final presetId = (state.project?['preset'] as Json?)?['id'] as String? ?? 'fortnite';
+    final presetName = (state.project?['preset'] as Json?)?['name'] as String? ?? 'Fortnite';
+    final compact = MediaQuery.sizeOf(context).width < 1180;
     return GlassPanel(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      radius: 14,
+      padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm - 2),
+      radius: Radii.lg,
       child: Row(children: [
-        IconButton(
-          tooltip: 'Close project',
-          icon: const Icon(Icons.arrow_back),
+        ToolbarButton(
+          icon: Icons.chevron_left_rounded,
+          tooltip: 'Back to projects',
           onPressed: () async {
             if (state.dirty) await state.save();
             state.closeProject();
           },
         ),
-        Flexible(child: Text(name, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
-        if (state.dirty) const Padding(padding: EdgeInsets.only(left: 6), child: Icon(Icons.circle, size: 8, color: AppColors.gold)),
-        const SizedBox(width: 12),
-        AnimatedSwitcher(
-          duration: Motion.medium,
-          transitionBuilder: (c, a) => FadeTransition(
-            opacity: a,
-            child: SlideTransition(position: Tween(begin: const Offset(0, 0.4), end: Offset.zero).animate(a), child: c),
-          ),
-          child: Text('${state.timeline.length} clips · ${state.timelineDuration.toStringAsFixed(0)}s',
-              key: ValueKey('${state.timeline.length}-${state.timelineDuration.round()}'),
-              style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+        const SizedBox(width: Space.xs),
+        Flexible(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              Flexible(child: Text(name, overflow: TextOverflow.ellipsis, style: AppText.headline)),
+              AnimatedSwitcher(
+                duration: Motion.medium,
+                child: state.dirty
+                    ? Tooltip(
+                        key: const ValueKey('dirty'),
+                        message: 'Unsaved changes',
+                        child: Container(
+                          margin: const EdgeInsets.only(left: 6),
+                          width: 6,
+                          height: 6,
+                          decoration: const BoxDecoration(color: AppColors.textMuted, shape: BoxShape.circle),
+                        ),
+                      )
+                    : const SizedBox(key: ValueKey('clean')),
+              ),
+            ]),
+            AnimatedSwitcher(
+              duration: Motion.medium,
+              child: Text(
+                '$presetName  ·  ${state.timeline.length} clips  ·  ${_dur(state.timelineDuration)}',
+                key: ValueKey('${state.timeline.length}-${state.timelineDuration.round()}'),
+                style: AppText.caption,
+              ),
+            ),
+          ]),
         ),
+        const SizedBox(width: Space.lg),
         const Spacer(),
+        // Search field look-alike that opens the command palette.
         Tooltip(
-          message: 'Command palette (Ctrl+K)',
+          message: 'Search actions',
           child: Hoverable(
             onTap: onPalette,
-            radius: 10,
+            radius: Radii.sm + 2,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(10),
-                color: Colors.white.withValues(alpha: 0.06),
-                border: Border.all(color: AppColors.glassBorder),
+              width: compact ? 180 : 260,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: ShapeDecoration(
+                color: Colors.black.withValues(alpha: 0.22),
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: BorderRadius.circular(Radii.sm + 2),
+                  side: BorderSide(color: Colors.white.withValues(alpha: 0.06), width: 0.5),
+                ),
               ),
-              child: const Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.search, size: 16, color: AppColors.textMuted),
-                SizedBox(width: 6),
-                Text('Search commands', style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
-                SizedBox(width: 10),
-                Text('Ctrl K', style: TextStyle(fontSize: 11, color: AppColors.textMuted)),
+              child: Row(children: [
+                const Icon(Icons.search_rounded, size: 16, color: AppColors.textFaint),
+                const SizedBox(width: 8),
+                Expanded(child: Text('Search', style: AppText.callout.copyWith(color: AppColors.textFaint))),
+                const KeyCap('Ctrl K'),
               ]),
             ),
           ),
         ),
-        const SizedBox(width: 8),
-        IconButton(tooltip: 'Undo (Ctrl+Z)', icon: const Icon(Icons.undo), onPressed: state.canUndo ? state.undo : null),
-        IconButton(tooltip: 'Redo (Ctrl+Y)', icon: const Icon(Icons.redo), onPressed: state.canRedo ? state.redo : null),
-        IconButton(tooltip: 'Add recordings', icon: const Icon(Icons.video_library_outlined), onPressed: state.busy ? null : onAddMedia),
-        IconButton(tooltip: 'Game preset', icon: const Icon(Icons.sports_esports_outlined), onPressed: () => showPresetEditor(context, presetId)),
-        IconButton(tooltip: 'Settings', icon: const Icon(Icons.settings_outlined), onPressed: () => showSettingsDialog(context)),
-        const SizedBox(width: 6),
+        const Spacer(),
+        const SizedBox(width: Space.lg),
+        ToolbarButton(icon: Icons.undo_rounded, tooltip: 'Undo  (Ctrl Z)', onPressed: state.canUndo ? state.undo : null),
+        ToolbarButton(icon: Icons.redo_rounded, tooltip: 'Redo  (Ctrl Y)', onPressed: state.canRedo ? state.redo : null),
+        const ToolbarDivider(),
+        ToolbarButton(icon: Icons.add_photo_alternate_outlined, tooltip: 'Add recordings', onPressed: state.busy ? null : onAddMedia),
+        ToolbarButton(icon: Icons.sports_esports_outlined, tooltip: 'Game preset', onPressed: () => showPresetEditor(context, presetId)),
+        ToolbarButton(icon: Icons.settings_outlined, tooltip: 'Settings', onPressed: () => showSettingsDialog(context)),
+        const ToolbarDivider(),
         GlassButton(
-          label: 'Detect highlights',
-          icon: Icons.radar,
+          label: compact ? 'Detect' : 'Detect Highlights',
+          icon: Icons.auto_awesome_outlined,
           tooltip: 'Scan the recordings with the game preset and rebuild the montage',
           onPressed: state.busy ? null : () => state.analyze(),
         ),
-        const SizedBox(width: 6),
-        GlassButton(label: 'Save', icon: Icons.save_outlined, onPressed: state.dirty ? state.save : null, tooltip: 'Ctrl+S'),
+        const SizedBox(width: Space.sm),
+        GlassButton(
+          label: 'Export',
+          icon: Icons.ios_share_rounded,
+          primary: true,
+          tooltip: 'Export the montage  (Ctrl E)',
+          onPressed: state.busy || state.timeline.isEmpty ? null : onExport,
+        ),
+        const SizedBox(width: Space.xs),
       ]),
     );
   }
+
+  static String _dur(double s) => s < 60 ? '${s.toStringAsFixed(0)}s' : '${s ~/ 60}m ${(s % 60).round().toString().padLeft(2, '0')}s';
 }
 
 class _ErrorBar extends StatelessWidget {
@@ -325,17 +378,10 @@ class _ErrorBar extends StatelessWidget {
   final AppState state;
 
   @override
-  Widget build(BuildContext context) {
-    return GlassPanel(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      radius: 12,
-      tint: Colors.redAccent,
-      child: Row(children: [
-        const Icon(Icons.error_outline, color: Colors.redAccent),
-        const SizedBox(width: 8),
-        Expanded(child: Text(state.lastError ?? '')),
-        IconButton(icon: const Icon(Icons.close, size: 18), onPressed: state.clearError),
-      ]),
-    );
-  }
+  Widget build(BuildContext context) => NoticeBar(
+        icon: Icons.error_outline_rounded,
+        color: AppColors.red,
+        message: state.lastError ?? '',
+        onClose: state.clearError,
+      );
 }

@@ -5,35 +5,105 @@ import '../../core/app_state.dart';
 import '../app_scope.dart';
 import '../file_dialogs.dart';
 import '../glass.dart';
+import '../motion.dart';
 import '../theme.dart';
 import 'ai_panel.dart';
 
 /// Right-hand inspector: clip, blur, export and AI tabs.
-class Inspector extends StatelessWidget {
+class Inspector extends StatefulWidget {
   const Inspector({super.key, this.initialTab = 0});
   final int initialTab;
 
   @override
+  State<Inspector> createState() => _InspectorState();
+}
+
+class _InspectorState extends State<Inspector> {
+  late int _tab = widget.initialTab;
+
+  @override
   Widget build(BuildContext context) {
-    return DefaultTabController(
-      length: 4,
-      initialIndex: initialTab,
-      child: Column(children: [
-        const TabBar(
-          dividerColor: Colors.transparent,
-          labelPadding: EdgeInsets.zero,
-          tabs: [
-            Tab(icon: Icon(Icons.content_cut, size: 18), text: 'Clip'),
-            Tab(icon: Icon(Icons.blur_on, size: 18), text: 'Blur'),
-            Tab(icon: Icon(Icons.ios_share, size: 18), text: 'Export'),
-            Tab(icon: Icon(Icons.auto_awesome, size: 18), text: 'AI'),
-          ],
+    return Column(children: [
+      SegmentedPills<int>(
+        options: const {0: 'Clip', 1: 'Blur', 2: 'Export', 3: 'Assistant'},
+        icons: const {0: Icons.content_cut_rounded, 1: Icons.blur_on_rounded, 2: Icons.ios_share_rounded, 3: Icons.auto_awesome_outlined},
+        value: _tab,
+        onChanged: (t) => setState(() => _tab = t),
+      ),
+      const SizedBox(height: Space.lg),
+      Expanded(
+        child: AnimatedSwitcher(
+          duration: Motion.medium,
+          switchInCurve: Motion.curve,
+          transitionBuilder: (c, a) => FadeTransition(
+            opacity: a,
+            child: SlideTransition(position: Tween(begin: const Offset(0, 0.015), end: Offset.zero).animate(a), child: c),
+          ),
+          child: KeyedSubtree(
+            key: ValueKey(_tab),
+            child: const [ClipPanel(), BlurPanel(), ExportPanel(), AiPanel()][_tab],
+          ),
         ),
-        const SizedBox(height: 8),
-        const Expanded(child: TabBarView(children: [ClipPanel(), BlurPanel(), ExportPanel(), AiPanel()])),
-      ]),
-    );
+      ),
+    ]);
   }
+}
+
+/// Label on the left, control on the right: the standard settings row.
+class _Row extends StatelessWidget {
+  const _Row(this.label, this.child);
+  final String label;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: Space.xs),
+        child: Row(children: [
+          Expanded(child: Text(label, style: AppText.callout)),
+          child,
+        ]),
+      );
+}
+
+/// Grouped inset container, like a settings group.
+class _Group extends StatelessWidget {
+  const _Group({required this.children});
+  final List<Widget> children;
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.xs),
+        decoration: ShapeDecoration(color: Colors.black.withValues(alpha: 0.18), shape: continuous(Radii.md)),
+        child: Column(children: [
+          for (final (i, c) in children.indexed) ...[
+            if (i > 0) const Divider(),
+            c,
+          ],
+        ]),
+      );
+}
+
+/// −/+ stepper for nudging a time.
+class _Nudge extends StatelessWidget {
+  const _Nudge({required this.onMinus, required this.onPlus});
+  final VoidCallback onMinus;
+  final VoidCallback onPlus;
+  @override
+  Widget build(BuildContext context) => Container(
+        decoration: ShapeDecoration(color: AppColors.fill, shape: continuous(Radii.sm)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          _tiny(Icons.remove_rounded, 'Earlier 0.5s', onMinus),
+          Container(width: 1, height: 14, color: AppColors.separator),
+          _tiny(Icons.add_rounded, 'Later 0.5s', onPlus),
+        ]),
+      );
+
+  Widget _tiny(IconData i, String tip, VoidCallback f) => Tooltip(
+        message: tip,
+        child: Hoverable(
+          onTap: f,
+          radius: Radii.sm,
+          child: SizedBox(width: 28, height: 26, child: Icon(i, size: 15, color: AppColors.textMuted)),
+        ),
+      );
 }
 
 class _NumField extends StatefulWidget {
@@ -64,6 +134,7 @@ class _NumFieldState extends State<_NumField> {
   @override
   Widget build(BuildContext context) => TextField(
         controller: _c,
+        style: AppText.mono.copyWith(fontSize: 13),
         decoration: InputDecoration(labelText: widget.label, suffixText: 's'),
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
         onSubmitted: (v) {
@@ -81,60 +152,76 @@ class ClipPanel extends StatelessWidget {
     final state = AppScope.of(context);
     final clip = state.timeline.where((c) => c['id'] == state.selectedClipId).firstOrNull;
     if (clip == null) {
-      return const Center(child: Text('Select a clip.', style: TextStyle(color: AppColors.textMuted)));
+      return const EmptyState(
+        icon: Icons.content_cut_rounded,
+        title: 'No clip selected',
+        message: 'Select a clip on the timeline to trim it, retitle it or change its speed.',
+      );
     }
     final id = clip['id'] as String;
     final speed = ((clip['speed'] as num?) ?? 1).toDouble();
-    return ListView(padding: const EdgeInsets.only(top: 6), children: [
+    final inS = (clip['in_s'] as num).toDouble();
+    final outS = (clip['out_s'] as num).toDouble();
+    final score = ((clip['score'] as num?) ?? 0).round();
+    return ListView(padding: EdgeInsets.zero, children: [
       TextFormField(
         key: ValueKey('title-$id'),
         initialValue: clip['title'] as String? ?? '',
-        decoration: const InputDecoration(labelText: 'Title'),
+        style: AppText.title2,
+        decoration: const InputDecoration(hintText: 'Clip title', filled: false, border: InputBorder.none, enabledBorder: InputBorder.none, contentPadding: EdgeInsets.zero),
         onFieldSubmitted: (v) => state.updateClip(id, {'title': v}),
       ),
-      const SizedBox(height: 10),
+      const SizedBox(height: Space.xs),
       Row(children: [
-        Expanded(child: _NumField(label: 'In', value: (clip['in_s'] as num).toDouble(), onSubmit: (v) => state.updateClip(id, {'in_s': v}))),
-        const SizedBox(width: 8),
-        Expanded(child: _NumField(label: 'Out', value: (clip['out_s'] as num).toDouble(), onSubmit: (v) => state.updateClip(id, {'out_s': v}))),
+        _Stat(label: 'Length', value: '${((outS - inS) / speed).toStringAsFixed(1)}s'),
+        _Stat(label: 'Score', value: '$score', color: score >= 50 ? AppColors.hot : (score >= 25 ? AppColors.accent : AppColors.accent2)),
+        _Stat(label: 'Source', value: '${clip['media_id']}'),
       ]),
-      const SizedBox(height: 4),
-      Wrap(spacing: 6, children: [
-        for (final d in [-1.0, -0.5, 0.5, 1.0])
-          ActionChip(
-            label: Text('In ${d > 0 ? '+' : ''}$d'),
-            onPressed: () => state.updateClip(id, {'in_s': ((clip['in_s'] as num) + d).clamp(0, (clip['out_s'] as num) - 0.1)}),
-          ),
-        for (final d in [-1.0, 1.0])
-          ActionChip(
-            label: Text('Out ${d > 0 ? '+' : ''}$d'),
-            onPressed: () => state.updateClip(id, {'out_s': (clip['out_s'] as num) + d}),
-          ),
+      const SizedBox(height: Space.lg),
+      const SectionTitle('Trim'),
+      Row(children: [
+        Expanded(child: _NumField(label: 'Start', value: inS, onSubmit: (v) => state.updateClip(id, {'in_s': v}))),
+        const SizedBox(width: Space.sm),
+        _Nudge(
+          onMinus: () => state.updateClip(id, {'in_s': (inS - 0.5).clamp(0, outS - 0.1)}),
+          onPlus: () => state.updateClip(id, {'in_s': (inS + 0.5).clamp(0, outS - 0.1)}),
+        ),
       ]),
-      const SizedBox(height: 14),
+      const SizedBox(height: Space.sm),
+      Row(children: [
+        Expanded(child: _NumField(label: 'End', value: outS, onSubmit: (v) => state.updateClip(id, {'out_s': v}))),
+        const SizedBox(width: Space.sm),
+        _Nudge(
+          onMinus: () => state.updateClip(id, {'out_s': (outS - 0.5).clamp(inS + 0.1, double.infinity)}),
+          onPlus: () => state.updateClip(id, {'out_s': outS + 0.5}),
+        ),
+      ]),
+      const SizedBox(height: Space.lg),
       const SectionTitle('Speed'),
-      SegmentedButton<double>(
-        showSelectedIcon: false,
-        segments: const [
-          ButtonSegment(value: 0.25, label: Text('0.25x')),
-          ButtonSegment(value: 0.5, label: Text('0.5x')),
-          ButtonSegment(value: 1.0, label: Text('1x')),
-          ButtonSegment(value: 1.5, label: Text('1.5x')),
-          ButtonSegment(value: 2.0, label: Text('2x')),
-        ],
-        selected: {speed},
-        emptySelectionAllowed: true,
-        onSelectionChanged: (s) => s.isEmpty ? null : state.updateClip(id, {'speed': s.first}),
+      SegmentedPills<double>(
+        options: {0.25: '¼×', 0.5: '½×', 1.0: '1×', 1.5: '1.5×', 2.0: '2×'},
+        value: speed,
+        onChanged: (v) => state.updateClip(id, {'speed': v}),
       ),
-      const SizedBox(height: 14),
-      Text('Score ${((clip['score'] as num?) ?? 0).toStringAsFixed(0)} · moments ${(clip['moment_ids'] as List?)?.join(', ') ?? '-'}',
-          style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
-      const SizedBox(height: 12),
-      Row(children: [
-        GlassButton(label: 'Remove clip', icon: Icons.delete_outline, onPressed: () => state.removeClip(id)),
-      ]),
+      const SizedBox(height: Space.xl),
+      GlassButton(label: 'Remove from Montage', icon: Icons.delete_outline_rounded, kind: ButtonKind.destructive, onPressed: () => state.removeClip(id)),
     ]);
   }
+}
+
+class _Stat extends StatelessWidget {
+  const _Stat({required this.label, required this.value, this.color});
+  final String label;
+  final String value;
+  final Color? color;
+  @override
+  Widget build(BuildContext context) => Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(label, style: AppText.caption.copyWith(color: AppColors.textFaint)),
+          const SizedBox(height: 2),
+          Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.headline.copyWith(color: color ?? AppColors.text, fontFeatures: const [FontFeature.tabularFigures()])),
+        ]),
+      );
 }
 
 class BlurPanel extends StatelessWidget {
@@ -162,44 +249,76 @@ class BlurPanel extends StatelessWidget {
     final state = AppScope.of(context);
     final blurs = state.blurRegions;
     final sel = blurs.where((b) => b['id'] == state.selectedBlurId).firstOrNull;
-    return ListView(children: [
-      const Text('Draw a region on the preview (B), or blur a common HUD area such as the kill feed.',
-          style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
-      const SizedBox(height: 8),
-      GlassButton(label: 'Blur common area…', icon: Icons.auto_fix_high, onPressed: () => _suggestions(context, state)),
-      const SizedBox(height: 12),
+    return ListView(padding: EdgeInsets.zero, children: [
+      Text('Hide names, chat or anything else. Draw on the preview, or pick a common HUD area.', style: AppText.footnote),
+      const SizedBox(height: Space.md),
+      Row(children: [
+        Expanded(child: GlassButton(label: 'Common Area…', icon: Icons.auto_fix_high_outlined, onPressed: () => _suggestions(context, state))),
+      ]),
+      const SizedBox(height: Space.lg),
+      SectionTitle('Regions', trailing: Text('${blurs.length}', style: AppText.caption)),
+      if (blurs.isEmpty)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: Space.lg),
+          child: EmptyState(icon: Icons.blur_on_rounded, title: 'No blur regions', message: 'Press B on the preview to draw one.', compact: true),
+        ),
       for (final b in blurs)
-        ListTile(
-          dense: true,
-          selected: b['id'] == state.selectedBlurId,
-          leading: Checkbox(value: b['enabled'] != false, onChanged: (v) => state.updateBlur(b['id'] as String, {'enabled': v})),
-          title: Text((b['label'] as String?)?.isNotEmpty == true ? b['label'] as String : b['id'] as String),
-          subtitle: Text('${b['media_id']} · ${(b['start_s'] as num).toStringAsFixed(1)}–${(b['end_s'] as num) > 1e9 ? 'end' : (b['end_s'] as num).toStringAsFixed(1)}s'),
-          onTap: () => state.selectBlur(b['id'] as String),
-          trailing: IconButton(icon: const Icon(Icons.close, size: 18), onPressed: () => state.removeBlur(b['id'] as String)),
+        Padding(
+          padding: const EdgeInsets.only(bottom: Space.xs),
+          child: Hoverable(
+            onTap: () => state.selectBlur(b['id'] as String),
+            radius: Radii.sm + 2,
+            child: AnimatedContainer(
+              duration: Motion.medium,
+              padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs + 2),
+              decoration: ShapeDecoration(
+                shape: continuous(Radii.sm + 2),
+                color: b['id'] == state.selectedBlurId ? AppColors.accent.withValues(alpha: 0.16) : AppColors.fill,
+              ),
+              child: Row(children: [
+                SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: Checkbox(value: b['enabled'] != false, onChanged: (v) => state.updateBlur(b['id'] as String, {'enabled': v})),
+                ),
+                const SizedBox(width: Space.sm),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text((b['label'] as String?)?.isNotEmpty == true ? b['label'] as String : 'Region ${b['id']}',
+                        style: AppText.callout.copyWith(fontWeight: FontWeight.w500)),
+                    Text(
+                        '${b['media_id']}  ·  ${(b['start_s'] as num).toStringAsFixed(1)}s – ${(b['end_s'] as num) > 1e9 ? 'end' : '${(b['end_s'] as num).toStringAsFixed(1)}s'}',
+                        style: AppText.caption),
+                  ]),
+                ),
+                ToolbarButton(icon: Icons.close_rounded, tooltip: 'Remove region', onPressed: () => state.removeBlur(b['id'] as String)),
+              ]),
+            ),
+          ),
         ),
-      if (sel != null) ...[
-        const Divider(),
-        const SectionTitle('Selected region'),
-        SegmentedButton<String>(
-          showSelectedIcon: false,
-          segments: const [
-            ButtonSegment(value: 'gaussian', label: Text('Blur')),
-            ButtonSegment(value: 'pixelate', label: Text('Pixelate')),
-            ButtonSegment(value: 'redact', label: Text('Black box')),
-          ],
-          selected: {sel['style'] as String? ?? 'gaussian'},
-          onSelectionChanged: (s) => state.updateBlur(sel['id'] as String, {'style': s.first}),
-        ),
-        const SizedBox(height: 8),
-        Text('Strength ${sel['strength']}'),
-        Slider(
-          min: 1,
-          max: 100,
-          value: ((sel['strength'] as num?) ?? 40).toDouble(),
-          onChanged: (v) => state.updateBlur(sel['id'] as String, {'strength': v.round()}),
-        ),
-      ],
+      AnimatedSize(
+        duration: Motion.medium,
+        curve: Motion.curve,
+        child: sel == null
+            ? const SizedBox(width: double.infinity)
+            : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                const SizedBox(height: Space.lg),
+                const SectionTitle('Style'),
+                SegmentedPills<String>(
+                  options: const {'gaussian': 'Blur', 'pixelate': 'Pixelate', 'redact': 'Black Box'},
+                  value: sel['style'] as String? ?? 'gaussian',
+                  onChanged: (v) => state.updateBlur(sel['id'] as String, {'style': v}),
+                ),
+                const SizedBox(height: Space.md),
+                SectionTitle('Strength', trailing: Text('${sel['strength'] ?? 40}', style: AppText.mono)),
+                Slider(
+                  min: 1,
+                  max: 100,
+                  value: ((sel['strength'] as num?) ?? 40).toDouble(),
+                  onChanged: (v) => state.updateBlur(sel['id'] as String, {'strength': v.round()}),
+                ),
+              ]),
+      ),
     ]);
   }
 }
@@ -230,88 +349,142 @@ class ExportPanel extends StatelessWidget {
     final encoders = ((state.hw?['working_encoders'] as List?) ?? const []).cast<Json>();
     final res = e['height'] == null ? 'source' : '${e['height']}';
     final fps = ((e['fps'] as num?) ?? 60).toInt();
-    return ListView(children: [
-      const SectionTitle('Format'),
-      SegmentedButton<String>(
-        showSelectedIcon: false,
-        segments: const [
-          ButtonSegment(value: 'h264', label: Text('H.264')),
-          ButtonSegment(value: 'hevc', label: Text('HEVC')),
-          ButtonSegment(value: 'av1', label: Text('AV1')),
-        ],
-        selected: {e['codec'] as String? ?? 'h264'},
-        onSelectionChanged: (s) => state.updateExport({'codec': s.first, 'encoder_override': null}),
-      ),
-      const SizedBox(height: 12),
-      DropdownButtonFormField<String>(
-        initialValue: res,
-        decoration: const InputDecoration(labelText: 'Resolution'),
-        items: const [
-          DropdownMenuItem(value: 'source', child: Text('Same as recording')),
-          DropdownMenuItem(value: '2160', child: Text('4K (3840×2160)')),
-          DropdownMenuItem(value: '1440', child: Text('1440p')),
-          DropdownMenuItem(value: '1080', child: Text('1080p')),
-          DropdownMenuItem(value: '720', child: Text('720p')),
-          DropdownMenuItem(value: '1920v', child: Text('Vertical 1080×1920 (Shorts/TikTok)')),
-        ],
-        onChanged: (v) {
-          final sizes = {
-            'source': [null, null],
-            '2160': [3840, 2160],
-            '1440': [2560, 1440],
-            '1080': [1920, 1080],
-            '720': [1280, 720],
-            '1920v': [1080, 1920],
-          }[v]!;
-          state.updateExport({'width': sizes[0], 'height': sizes[1]});
-        },
-      ),
-      const SizedBox(height: 12),
-      DropdownButtonFormField<int>(
-        initialValue: [30, 60, 120, 144].contains(fps) ? fps : 60,
-        decoration: const InputDecoration(labelText: 'Frame rate'),
-        items: const [30, 60, 120, 144].map((f) => DropdownMenuItem(value: f, child: Text('$f fps'))).toList(),
-        onChanged: (v) => state.updateExport({'fps': v?.toDouble()}),
-      ),
-      const SizedBox(height: 12),
-      Text('Quality ${e['quality'] ?? 80}'),
-      Slider(
-        min: 0,
-        max: 100,
-        divisions: 20,
-        value: ((e['quality'] as num?) ?? 80).toDouble(),
-        onChanged: (v) => state.updateExport({'quality': v.round()}),
-      ),
-      const SectionTitle('Encoder'),
-      DropdownButtonFormField<String?>(
-        initialValue: e['encoder_override'] as String?,
-        decoration: const InputDecoration(labelText: 'Encoder (auto picks the fastest)'),
-        items: [
-          const DropdownMenuItem<String?>(value: null, child: Text('Automatic')),
-          for (final enc in encoders)
-            DropdownMenuItem<String?>(
-              value: enc['ffmpeg_name'] as String,
-              child: Text('${enc['ffmpeg_name']}${enc['hardware'] == true ? '  (GPU)' : '  (CPU)'}'),
+    return Column(children: [
+      Expanded(
+        child: ListView(padding: EdgeInsets.zero, children: [
+          const SectionTitle('Format'),
+          SegmentedPills<String>(
+            options: const {'h264': 'H.264', 'hevc': 'HEVC', 'av1': 'AV1'},
+            value: e['codec'] as String? ?? 'h264',
+            onChanged: (v) => state.updateExport({'codec': v, 'encoder_override': null}),
+          ),
+          const SizedBox(height: Space.lg),
+          _Group(children: [
+            _Row(
+              'Resolution',
+              _Menu<String>(
+                value: res,
+                items: const {
+                  'source': 'Original',
+                  '2160': '4K',
+                  '1440': '1440p',
+                  '1080': '1080p',
+                  '720': '720p',
+                  '1920v': 'Vertical 9:16',
+                },
+                onChanged: (v) {
+                  final sizes = {
+                    'source': [null, null],
+                    '2160': [3840, 2160],
+                    '1440': [2560, 1440],
+                    '1080': [1920, 1080],
+                    '720': [1280, 720],
+                    '1920v': [1080, 1920],
+                  }[v]!;
+                  state.updateExport({'width': sizes[0], 'height': sizes[1]});
+                },
+              ),
             ),
-        ],
-        onChanged: (v) => state.updateExport({'encoder_override': v}),
+            _Row(
+              'Frame rate',
+              _Menu<int>(
+                value: [30, 60, 120, 144].contains(fps) ? fps : 60,
+                items: const {30: '30 fps', 60: '60 fps', 120: '120 fps', 144: '144 fps'},
+                onChanged: (v) => state.updateExport({'fps': v.toDouble()}),
+              ),
+            ),
+            _Row(
+              'Encoder',
+              _Menu<String?>(
+                value: e['encoder_override'] as String?,
+                items: {
+                  null: 'Automatic',
+                  for (final enc in encoders) enc['ffmpeg_name'] as String: '${enc['ffmpeg_name']}${enc['hardware'] == true ? ' · GPU' : ' · CPU'}',
+                },
+                onChanged: (v) => state.updateExport({'encoder_override': v}),
+              ),
+            ),
+            _Row(
+              'Hardware decoding',
+              Transform.scale(
+                scale: 0.8,
+                child: Switch(value: e['hw_decode'] != false, onChanged: (v) => state.updateExport({'hw_decode': v})),
+              ),
+            ),
+          ]),
+          const SizedBox(height: Space.lg),
+          SectionTitle('Quality', trailing: Text('${e['quality'] ?? 80}', style: AppText.mono)),
+          Slider(
+            min: 0,
+            max: 100,
+            divisions: 20,
+            value: ((e['quality'] as num?) ?? 80).toDouble(),
+            onChanged: (v) => state.updateExport({'quality': v.round()}),
+          ),
+          Row(children: [
+            Text('Smaller file', style: AppText.caption.copyWith(color: AppColors.textFaint)),
+            const Spacer(),
+            Text('Best quality', style: AppText.caption.copyWith(color: AppColors.textFaint)),
+          ]),
+        ]),
       ),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        title: const Text('Hardware decoding'),
-        value: e['hw_decode'] != false,
-        onChanged: (v) => state.updateExport({'hw_decode': v}),
-      ),
-      const SizedBox(height: 12),
-      Text('Montage length ${state.timelineDuration.toStringAsFixed(1)}s · ${state.timeline.length} clips',
-          style: const TextStyle(color: AppColors.textMuted)),
-      const SizedBox(height: 12),
-      GlassButton(
-        label: 'Export montage',
-        icon: Icons.rocket_launch,
-        primary: true,
-        onPressed: state.busy || state.timeline.isEmpty ? null : () => _export(context, state),
-      ),
+      const Divider(),
+      const SizedBox(height: Space.md),
+      Row(children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${state.timelineDuration.toStringAsFixed(1)}s', style: AppText.headline.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+            Text('${state.timeline.length} clips', style: AppText.caption),
+          ]),
+        ),
+        GlassButton(
+          label: 'Export Montage',
+          icon: Icons.ios_share_rounded,
+          primary: true,
+          large: true,
+          onPressed: state.busy || state.timeline.isEmpty ? null : () => _export(context, state),
+        ),
+      ]),
     ]);
+  }
+}
+
+/// Compact pop-up menu button showing the current choice.
+class _Menu<T> extends StatelessWidget {
+  const _Menu({required this.value, required this.items, required this.onChanged});
+  final T value;
+  final Map<T, String> items;
+  final ValueChanged<T> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<T>(
+      tooltip: '',
+      initialValue: value,
+      position: PopupMenuPosition.under,
+      onSelected: onChanged,
+      itemBuilder: (_) => [
+        for (final e in items.entries)
+          PopupMenuItem<T>(
+            value: e.key,
+            height: 34,
+            child: Row(children: [
+              SizedBox(width: 20, child: e.key == value ? const Icon(Icons.check_rounded, size: 15, color: AppColors.accent) : null),
+              Text(e.value, style: AppText.callout),
+            ]),
+          ),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: Space.xs),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 150),
+            child: Text(items[value] ?? '$value', overflow: TextOverflow.ellipsis, style: AppText.callout.copyWith(color: AppColors.textMuted)),
+          ),
+          const SizedBox(width: 2),
+          const Icon(Icons.unfold_more_rounded, size: 15, color: AppColors.textFaint),
+        ]),
+      ),
+    );
   }
 }

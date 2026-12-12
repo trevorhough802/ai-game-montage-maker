@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 
 import '../app_scope.dart';
+import '../glass.dart';
 import '../motion.dart';
 import '../theme.dart';
 
@@ -32,8 +33,11 @@ class _TimelineStripState extends State<TimelineStrip> {
     final state = AppScope.of(context);
     final clips = state.timeline;
     if (clips.isEmpty) {
-      return const Center(
-        child: Text('No clips yet. Run detection, or add moments from the list.', style: TextStyle(color: AppColors.textMuted)),
+      return const EmptyState(
+        icon: Icons.view_timeline_outlined,
+        title: 'Your montage is empty',
+        message: 'Detect highlights, or add moments from the list.',
+        compact: true,
       );
     }
     return Listener(
@@ -59,33 +63,51 @@ class _TimelineStripState extends State<TimelineStrip> {
           index: i,
           child: Hoverable(
             onTap: () => state.selectClip(c['id'] as String),
-            glow: color,
-            radius: 12,
-            hoverScale: 1.04,
+            radius: Radii.md,
             child: AnimatedContainer(
               duration: Motion.medium,
               curve: Motion.curve,
-              width: (len * pixelsPerSecond).clamp(90.0, 600.0),
-              margin: const EdgeInsets.symmetric(horizontal: 3, vertical: 6),
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(12),
-                gradient: LinearGradient(colors: [color.withValues(alpha: 0.55), color.withValues(alpha: 0.18)]),
-                border: Border.all(color: selected ? Colors.white : AppColors.glassBorder, width: selected ? 2 : 0.8),
-                boxShadow: selected ? [BoxShadow(color: color.withValues(alpha: 0.6), blurRadius: 16)] : null,
+              width: (len * pixelsPerSecond).clamp(96.0, 600.0),
+              margin: const EdgeInsets.only(right: Space.sm, top: Space.xs, bottom: Space.xs),
+              decoration: ShapeDecoration(
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: BorderRadius.circular(Radii.md),
+                  side: BorderSide(color: selected ? AppColors.accent : Colors.white.withValues(alpha: 0.08), width: selected ? 2 : 0.6),
+                ),
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [color.withValues(alpha: selected ? 0.30 : 0.20), color.withValues(alpha: selected ? 0.14 : 0.07)],
+                ),
               ),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(c['title'] as String? ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
-                const Spacer(),
-                Row(children: [
-                  Text('${len.toStringAsFixed(1)}s', style: const TextStyle(fontSize: 11)),
-                  if (speed != 1) ...[const SizedBox(width: 6), Text('${speed}x', style: const TextStyle(fontSize: 11, color: AppColors.gold))],
-                  const Spacer(),
-                  Text('${c['media_id']}', style: const TextStyle(fontSize: 10, color: AppColors.textMuted)),
-                ]),
+                // Score color as a slim bar along the top.
+                Container(
+                  height: 3,
+                  margin: const EdgeInsets.fromLTRB(10, 7, 10, 0),
+                  decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2)),
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(c['title'] as String? ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.callout.copyWith(fontWeight: FontWeight.w600)),
+                      const Spacer(),
+                      Row(children: [
+                        Text('${len.toStringAsFixed(1)}s', style: AppText.mono.copyWith(fontSize: 11, color: AppColors.textMuted)),
+                        if (speed != 1) ...[
+                          const SizedBox(width: 6),
+                          Text('$speed×', style: AppText.caption.copyWith(color: AppColors.gold)),
+                        ],
+                        const Spacer(),
+                        Text('${c['media_id']}', style: AppText.caption.copyWith(color: AppColors.textFaint, fontSize: 10)),
+                      ]),
+                    ]),
+                  ),
+                ),
               ]),
             ),
-          ).animate().fadeIn(delay: (40 * i).ms, duration: 250.ms).slideX(begin: 0.15, end: 0, curve: Motion.curve),
+          ).animate().fadeIn(delay: (30 * i).ms, duration: 280.ms).slideX(begin: 0.08, end: 0, curve: Motion.emphasized),
         );
       },
       ),
@@ -103,42 +125,59 @@ class MomentsList extends StatelessWidget {
     final moments = state.moments;
     final used = state.timeline.expand((c) => ((c['moment_ids'] as List?) ?? const []).map((m) => '${c['media_id']}/$m')).toSet();
     if (moments.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.all(8),
-        child: Text('Run detection to find eliminations, headshots and multi-kills.', style: TextStyle(color: AppColors.textMuted)),
+      return const EmptyState(
+        icon: Icons.bolt_rounded,
+        title: 'No moments yet',
+        message: 'Detect highlights to find eliminations, headshots and multi-kills.',
       );
     }
     return ListView.builder(
+      padding: EdgeInsets.zero,
       itemCount: moments.length,
       itemBuilder: (context, i) {
         final m = moments[i];
         final inTimeline = used.contains('${m['media_id']}/${m['id']}');
         final combos = ((m['combos'] as List?) ?? const []).isNotEmpty;
-        return ListTile(
+        final score = (m['score'] as num).round();
+        final color = combos || score >= 50 ? AppColors.hot : (score >= 25 ? AppColors.accent : AppColors.accent2);
+        return Padding(
           key: ValueKey('${m['media_id']}/${m['id']}'),
-          dense: true,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          hoverColor: Colors.white.withValues(alpha: 0.06),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-          leading: CircleAvatar(
-            radius: 14,
-            backgroundColor: (combos ? AppColors.hot : AppColors.accent).withValues(alpha: 0.3),
-            child: Text('${(m['score'] as num).round()}', style: const TextStyle(fontSize: 11, color: Colors.white)),
-          ),
-          title: Text(m['title'] as String),
-          subtitle: Text('${m['media_id']} · ${_fmt((m['start_s'] as num).toDouble())}', style: const TextStyle(fontSize: 11)),
-          trailing: inTimeline
-              ? const Icon(Icons.check, size: 18, color: AppColors.accent2)
-              : IconButton(
-                  tooltip: 'Add to timeline',
-                  icon: const Icon(Icons.add_circle_outline, size: 20),
-                  onPressed: () => state.addMomentAsClip(m),
+          padding: const EdgeInsets.only(bottom: 2),
+          child: Hoverable(
+            radius: Radii.sm + 2,
+            onTap: () {
+              final clip = state.timeline
+                  .where((c) => (c['moment_ids'] as List?)?.contains(m['id']) == true && c['media_id'] == m['media_id'])
+                  .firstOrNull;
+              if (clip != null) state.selectClip(clip['id'] as String);
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.sm - 1),
+              child: Row(children: [
+                Container(
+                  width: 32,
+                  height: 32,
+                  alignment: Alignment.center,
+                  decoration: ShapeDecoration(shape: continuous(Radii.sm + 1), color: color.withValues(alpha: 0.16)),
+                  child: Text('$score', style: AppText.mono.copyWith(fontSize: 12, fontWeight: FontWeight.w700, color: color)),
                 ),
-          onTap: () {
-            final clip = state.timeline.where((c) => (c['moment_ids'] as List?)?.contains(m['id']) == true && c['media_id'] == m['media_id']).firstOrNull;
-            if (clip != null) state.selectClip(clip['id'] as String);
-          },
-        ).animate().fadeIn(delay: (35 * i).clamp(0, 600).ms, duration: 260.ms).slideY(begin: 0.2, end: 0, curve: Motion.curve);
+                const SizedBox(width: Space.md),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(m['title'] as String, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.callout.copyWith(fontWeight: FontWeight.w500)),
+                    Text('${m['media_id']}  ·  ${_fmt((m['start_s'] as num).toDouble())}', style: AppText.caption),
+                  ]),
+                ),
+                inTimeline
+                    ? const Tooltip(
+                        message: 'In the montage',
+                        child: Padding(padding: EdgeInsets.all(8), child: Icon(Icons.check_circle_rounded, size: 17, color: AppColors.accent)),
+                      )
+                    : ToolbarButton(icon: Icons.add_circle_outline_rounded, tooltip: 'Add to montage', onPressed: () => state.addMomentAsClip(m)),
+              ]),
+            ),
+          ),
+        ).animate().fadeIn(delay: (25 * i).clamp(0, 400).ms, duration: 260.ms).slideY(begin: 0.15, end: 0, curve: Motion.emphasized);
       },
     );
   }

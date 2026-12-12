@@ -29,7 +29,7 @@ class ProgressRing extends StatelessWidget {
       return SizedBox(
         width: size,
         height: size,
-        child: CircularProgressIndicator(strokeWidth: stroke, color: AppColors.accent2),
+        child: CircularProgressIndicator(strokeWidth: stroke, color: AppColors.accent),
       );
     }
     return TweenAnimationBuilder<double>(
@@ -41,7 +41,7 @@ class ProgressRing extends StatelessWidget {
         height: size,
         child: CustomPaint(
           painter: _RingPainter(v, stroke),
-          child: Center(child: child ?? Text('${(v * 100).round()}%', style: const TextStyle(fontWeight: FontWeight.w700))),
+          child: Center(child: child ?? Text('${(v * 100).round()}%', style: AppText.mono.copyWith(fontSize: 12, fontWeight: FontWeight.w600))),
         ),
       ),
     );
@@ -70,7 +70,7 @@ class _RingPainter extends CustomPainter {
       false,
       Paint()
         ..shader = const SweepGradient(
-          colors: [AppColors.accent2, AppColors.accent, AppColors.hot, AppColors.accent2],
+          colors: [Color(0xFF9DB0FF), AppColors.accent, AppColors.accentDeep, Color(0xFF9DB0FF)],
           transform: GradientRotation(-math.pi / 2),
         ).createShader(rect)
         ..style = PaintingStyle.stroke
@@ -85,7 +85,7 @@ class _RingPainter extends CustomPainter {
 
 /// Animated gradient bar with a moving sheen.
 class GlowBar extends StatefulWidget {
-  const GlowBar({super.key, required this.value, this.height = 8});
+  const GlowBar({super.key, required this.value, this.height = 6});
   final double? value;
   final double height;
 
@@ -121,11 +121,11 @@ class _GlowBarState extends State<GlowBar> with SingleTickerProviderStateMixin {
                 builder: (_, _) => DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
-                      colors: const [AppColors.accent2, AppColors.accent, AppColors.hot],
-                      stops: const [0, 0.6, 1],
+                      colors: const [AppColors.accentDeep, AppColors.accent, Color(0xFF9DB0FF)],
+                      stops: const [0, 0.7, 1],
                       transform: _SlideGradient(widget.value == null ? _sheen.value : 0),
                     ),
-                    boxShadow: [BoxShadow(color: AppColors.accent.withValues(alpha: 0.6), blurRadius: 10)],
+                    boxShadow: [BoxShadow(color: AppColors.accent.withValues(alpha: 0.35), blurRadius: 8)],
                   ),
                   child: CustomPaint(painter: _SheenPainter(_sheen.value)),
                 ),
@@ -175,48 +175,38 @@ class JobProgressCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final started = job.fraction > 0.001;
     return GlassPanel(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      radius: 16,
+      padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.md),
+      radius: Radii.lg,
       child: Row(children: [
-        ProgressRing(value: started ? job.fraction : null, size: 52),
-        const SizedBox(width: 14),
+        ProgressRing(value: started ? job.fraction : null, size: 44, stroke: 4),
+        const SizedBox(width: Space.lg),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Row(children: [
-              Text(job.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-              const SizedBox(width: 10),
+              Text(job.title, style: AppText.headline),
+              const SizedBox(width: Space.sm),
               Flexible(
                 child: AnimatedSwitcher(
                   duration: const Duration(milliseconds: 250),
-                  child: Text(job.stage,
-                      key: ValueKey(job.stage), overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.textMuted)),
+                  child: Text(job.stage, key: ValueKey(job.stage), overflow: TextOverflow.ellipsis, style: AppText.footnote),
                 ),
               ),
+              const Spacer(),
+              Text(
+                [
+                  if (job.detail.isNotEmpty) job.detail,
+                  formatDuration(job.elapsed),
+                  if (job.eta != null) '${formatDuration(job.eta!)} left',
+                ].join('  ·  '),
+                style: AppText.mono.copyWith(fontSize: 11.5, color: AppColors.textMuted),
+              ),
             ]),
-            const SizedBox(height: 8),
+            const SizedBox(height: Space.sm),
             GlowBar(value: started ? job.fraction : null),
-            const SizedBox(height: 6),
-            Row(children: [
-              if (job.detail.isNotEmpty) ...[
-                const Icon(Icons.speed, size: 14, color: AppColors.accent2),
-                const SizedBox(width: 4),
-                Text(job.detail, style: const TextStyle(fontSize: 12)),
-                const SizedBox(width: 14),
-              ],
-              const Icon(Icons.timer_outlined, size: 14, color: AppColors.textMuted),
-              const SizedBox(width: 4),
-              Text(formatDuration(job.elapsed), style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
-              if (job.eta != null) ...[
-                const SizedBox(width: 14),
-                const Icon(Icons.hourglass_bottom, size: 14, color: AppColors.textMuted),
-                const SizedBox(width: 4),
-                Text('${formatDuration(job.eta!)} left', style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
-              ],
-            ]),
           ]),
         ),
-        const SizedBox(width: 10),
-        GlassButton(label: 'Cancel', icon: Icons.stop_circle_outlined, onPressed: onCancel),
+        const SizedBox(width: Space.lg),
+        GlassButton(label: 'Cancel', onPressed: onCancel),
       ]),
     );
   }
@@ -232,12 +222,12 @@ class DownloadPill extends StatelessWidget {
     final mb = (download.received / 1e6).toStringAsFixed(1);
     final size = download.total == null ? '$mb MB' : '$mb / ${(download.total! / 1e6).toStringAsFixed(1)} MB';
     return GlassPanel(
-      radius: 999,
+      radius: Radii.pill,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         ProgressRing(value: download.fraction, size: 18, stroke: 3, child: const SizedBox()),
         const SizedBox(width: 8),
-        Text('${download.label}  $size', style: const TextStyle(fontSize: 12)),
+        Text('${download.label}  ·  $size', style: AppText.footnote.copyWith(color: AppColors.text)),
       ]),
     );
   }

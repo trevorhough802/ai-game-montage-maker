@@ -20,7 +20,7 @@ class AuroraBackground extends StatefulWidget {
 }
 
 class _AuroraBackgroundState extends State<AuroraBackground> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(seconds: 40))..repeat();
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(seconds: 90))..repeat();
 
   @override
   void dispose() {
@@ -51,25 +51,48 @@ class _AuroraPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size,
-        Paint()..color = AppColors.background.withValues(alpha: translucent ? 0.72 : 1));
+    final rect = Offset.zero & size;
+    final a = translucent ? 0.78 : 1.0;
+    // Base: a barely-there vertical falloff, lighter at the top.
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [const Color(0xFF12141C).withValues(alpha: a), AppColors.background.withValues(alpha: a)],
+        ).createShader(rect),
+    );
+    // Ambient light: large, soft and slow so it reads as depth, not decoration.
     final blobs = [
-      (AppColors.accent, 0.25, 0.3, 0.55, 0.0),
-      (AppColors.accent2, 0.75, 0.25, 0.45, 2.1),
-      (AppColors.hot, 0.6, 0.8, 0.40, 4.2),
+      (AppColors.accent, 0.18, 0.05, 0.85, 0.20, 0.0),
+      (const Color(0xFF9B6BFF), 0.92, 0.15, 0.70, 0.12, 2.1),
+      (AppColors.accent2, 0.70, 1.05, 0.80, 0.08, 4.2),
     ];
-    for (final (color, bx, by, r, phase) in blobs) {
-      final a = t * 2 * math.pi + phase;
-      final c = Offset(size.width * (bx + 0.08 * math.cos(a)), size.height * (by + 0.08 * math.sin(a * 1.3)));
-      final radius = size.shortestSide * r;
+    for (final (color, bx, by, r, alpha, phase) in blobs) {
+      final ang = t * 2 * math.pi + phase;
+      final c = Offset(size.width * (bx + 0.04 * math.cos(ang)), size.height * (by + 0.04 * math.sin(ang * 1.3)));
+      final radius = size.longestSide * r * 0.6;
       canvas.drawCircle(
         c,
         radius,
         Paint()
-          ..shader = RadialGradient(colors: [color.withValues(alpha: 0.35), color.withValues(alpha: 0)])
-              .createShader(Rect.fromCircle(center: c, radius: radius)),
+          ..shader = RadialGradient(
+            colors: [color.withValues(alpha: alpha), color.withValues(alpha: alpha * 0.35), color.withValues(alpha: 0)],
+            stops: const [0, 0.45, 1],
+          ).createShader(Rect.fromCircle(center: c, radius: radius)),
       );
     }
+    // Vignette pulls focus to the middle.
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = RadialGradient(
+          radius: 1.0,
+          colors: [Colors.transparent, Colors.black.withValues(alpha: 0.35)],
+          stops: const [0.55, 1],
+        ).createShader(rect),
+    );
   }
 
   @override
