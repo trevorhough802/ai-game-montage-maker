@@ -122,7 +122,7 @@ impl FrameSignal for ColorPresence {
         let lut = lut.as_slice();
         let mut hits = 0u32;
         for y in r.y..r.y + r.h {
-            for p in row(f, &r, y).chunks_exact(3) {
+            for p in row(f, &r, y).as_chunks::<3>().0 {
                 let i = ((p[0] as usize) << 16) | ((p[1] as usize) << 8) | p[2] as usize;
                 hits += ((lut[i >> 6] >> (i & 63)) & 1) as u32;
             }
@@ -192,11 +192,7 @@ impl FrameSignal for RoiChange {
         let mut cur = std::mem::take(&mut self.cur);
         cur.clear();
         for y in r.y..r.y + r.h {
-            cur.extend(
-                row(f, &r, y)
-                    .chunks_exact(3)
-                    .map(|p| luma([p[0], p[1], p[2]])),
-            );
+            cur.extend(row(f, &r, y).as_chunks::<3>().0.iter().map(|p| luma(*p)));
         }
         let v = match &self.prev {
             Some((w, h, prev)) if *w == r.w && *h == r.h => {
