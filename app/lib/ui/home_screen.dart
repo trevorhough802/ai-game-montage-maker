@@ -392,7 +392,10 @@ class _HardwareCard extends StatelessWidget {
     final encoders = ((hw?['working_encoders'] as List?) ?? const []).cast<Json>();
     final best = encoders.isEmpty ? null : encoders.first;
     final gpus = ((hw?['gpu_names'] as List?) ?? const []).cast<String>();
-    final decoder = (hw?['decoder'] as Json?)?['hwaccel'];
+    final decoderInfo = hw?['decoder'] as Json?;
+    final decoder = decoderInfo?['hwaccel'];
+    final gpuScale = decoderInfo?['gpu_scale'] != null;
+    final gpuExport = decoderInfo?['gpu_export'] == true;
     final gpuEncode = best?['hardware'] == true;
     return GlassPanel(
       padding: const EdgeInsets.all(Space.md),
@@ -427,6 +430,16 @@ class _HardwareCard extends StatelessWidget {
             _row(Icons.developer_board_rounded, 'Graphics', gpus.isEmpty ? 'No NVIDIA GPU detected' : gpus.join(', ')),
             _row(Icons.south_rounded, 'Decoding', decoder == null ? 'CPU' : '$decoder'.toUpperCase()),
             _row(Icons.north_rounded, 'Encoding', best == null ? 'FFmpeg missing — reinstall' : '${best['ffmpeg_name']}'),
+            if (decoder != null)
+              _row(
+                Icons.bolt_rounded,
+                'GPU pipeline',
+                gpuExport
+                    ? 'Analysis + export on GPU'
+                    : gpuScale
+                        ? 'Analysis on GPU'
+                        : 'Off (CPU filters)',
+              ),
           ],
         ]),
       ),

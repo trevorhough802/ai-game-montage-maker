@@ -114,6 +114,14 @@ if(EXISTS "${MONTAGE_FFI_DLL}")
 else()
   message(WARNING "montage_ffi.dll not found. Run scripts/build_core.ps1 first.")
 endif()
+# Command-line tool (gmm.exe) for power users and scripting. The installer
+# can add the install folder to PATH so `gmm` works in any terminal.
+set(MONTAGE_CLI_EXE "${CMAKE_CURRENT_SOURCE_DIR}/../../core/target/release/gmm.exe")
+if(EXISTS "${MONTAGE_CLI_EXE}")
+  install(FILES "${MONTAGE_CLI_EXE}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
+else()
+  message(WARNING "gmm.exe not found. Run scripts/build_core.ps1 first.")
+endif()
 
 # FFmpeg with NVENC/QSV/AMF placed in app/windows/ffmpeg/ by
 # scripts/fetch_ffmpeg.ps1 is shipped next to the executable. Release builds

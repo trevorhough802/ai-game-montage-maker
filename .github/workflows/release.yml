@@ -66,7 +66,7 @@ jobs:
         shell: pwsh
         run: |
           $r = "app\build\windows\x64\runner\Release"
-          foreach ($f in "montage_maker.exe","montage_ffi.dll","ffmpeg.exe","ffprobe.exe","vcruntime140.dll","msvcp140.dll") {
+          foreach ($f in "montage_maker.exe","montage_ffi.dll","gmm.exe","ffmpeg.exe","ffprobe.exe","vcruntime140.dll","msvcp140.dll") {
             if (-not (Test-Path "$r\$f")) { Write-Error "Missing $f in the app bundle"; exit 1 }
           }
       - name: Package
