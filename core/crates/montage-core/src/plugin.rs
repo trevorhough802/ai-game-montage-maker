@@ -40,10 +40,7 @@ impl Registry {
 
     pub fn build_signal(&self, kind: &SignalKind) -> Result<Box<dyn FrameSignal>> {
         Ok(match kind {
-            SignalKind::ColorPresence { roi, color } => Box::new(ColorPresence {
-                roi: *roi,
-                color: *color,
-            }),
+            SignalKind::ColorPresence { roi, color } => Box::new(ColorPresence::new(*roi, *color)),
             SignalKind::BrightText {
                 roi,
                 min_value,

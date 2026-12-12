@@ -85,6 +85,19 @@ impl SignalSeries {
     pub fn is_empty(&self) -> bool {
         self.times.is_empty()
     }
+    /// Keep only the samples whose time passes `keep`.
+    pub fn retain(&mut self, mut keep: impl FnMut(f64) -> bool) {
+        let mut j = 0;
+        for i in 0..self.times.len() {
+            if keep(self.times[i]) {
+                self.times[j] = self.times[i];
+                self.values[j] = self.values[i];
+                j += 1;
+            }
+        }
+        self.times.truncate(j);
+        self.values.truncate(j);
+    }
 }
 
 /// Result of analyzing one media file with one preset.
@@ -174,6 +187,24 @@ impl Analyzer {
         }
     }
 
+    /// Move out the signal curves measured so far (used to combine the work of
+    /// parallel workers, see [`crate::media::analyze_file`]).
+    pub fn take_series(&mut self) -> BTreeMap<String, SignalSeries> {
+        std::mem::take(&mut self.series)
+    }
+
+    /// Append curves measured elsewhere. Parts must be added in time order.
+    pub fn extend_series(&mut self, parts: BTreeMap<String, SignalSeries>) {
+        for (id, part) in parts {
+            if let Some(t) = part.times.last() {
+                self.last_t = self.last_t.max(*t);
+            }
+            let series = self.series.entry(id).or_default();
+            series.times.extend(part.times);
+            series.values.extend(part.values);
+        }
+    }
+
     pub fn finish(self, duration_s: Option<f64>) -> Analysis {
         let duration_s = duration_s.unwrap_or(self.last_t);
         let events = detect_events(&self.preset, &self.series);
@@ -186,5 +217,21 @@ impl Analyzer {
             events,
             moments,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn series_retain_and_extend() {
+        let mut s = SignalSeries::default();
+        for i in 0..10 {
+            s.push(i as f64, i as f32);
+        }
+        s.retain(|t| (3.0..6.0).contains(&t));
+        assert_eq!(s.times, vec![3.0, 4.0, 5.0]);
+        assert_eq!(s.values, vec![3.0, 4.0, 5.0]);
     }
 }

@@ -59,8 +59,8 @@ pub fn analyze_project(
             }
             progress((k as f32 + p) / n, &text)
         };
-        let analyzer = Analyzer::new(preset.clone(), registry)?;
-        let result = analyze_file(&backend, &path, analyzer, &sub, cancel);
+        let make = || Analyzer::new(preset.clone(), registry);
+        let result = analyze_file(&backend, &path, &make, &sub, cancel);
         // Hardware decode can fail on odd files; retry once in software.
         let (info, mut analysis) = match result {
             Err(Error::Media(_))
@@ -71,13 +71,7 @@ pub fn analyze_project(
                     .is_some() =>
             {
                 let sw = FfmpegBackend::new(paths.clone(), None);
-                analyze_file(
-                    &sw,
-                    &path,
-                    Analyzer::new(preset.clone(), registry)?,
-                    &sub,
-                    cancel,
-                )?
+                analyze_file(&sw, &path, &make, &sub, cancel)?
             }
             r => r?,
         };
@@ -156,7 +150,22 @@ pub fn export_project(
     cancel: &AtomicBool,
 ) -> Result<(PathBuf, ExportPlan)> {
     let plan = plan_project_export(project, project_path, hw, paths, output)?;
-    match export::run(&paths.ffmpeg, &plan, output, progress, cancel) {
+    let first = export::run(&paths.ffmpeg, &plan, output, progress, cancel);
+    // GPU-resident filtering failed: keep NVDEC + NVENC, filter on the CPU.
+    let (plan, result) = match first {
+        Err(Error::Media(_)) if plan.gpu_frames => {
+            progress(0.0, "GPU filters failed, retrying with CPU filters");
+            let mut hw2 = hw.clone();
+            if let Some(d) = hw2.decoder.as_mut() {
+                d.gpu_export = false;
+            }
+            let plan = plan_project_export(project, project_path, &hw2, paths, output)?;
+            let r = export::run(&paths.ffmpeg, &plan, output, progress, cancel);
+            (plan, r)
+        }
+        r => (plan, r),
+    };
+    match result {
         Ok(p) => Ok((p, plan)),
         Err(Error::Media(msg)) => {
             let mut sw = hw.clone();
