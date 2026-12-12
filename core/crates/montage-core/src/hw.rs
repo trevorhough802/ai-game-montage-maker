@@ -67,6 +67,37 @@ pub struct DecoderChoice {
     /// Value for `-hwaccel`, `None` = software decode.
     pub hwaccel: Option<String>,
     pub vendor: Vendor,
+    /// GPU scaling filter (`scale_cuda`, `scale_qsv`, `scale_vaapi`) that
+    /// passed a test decode -> scale -> download on this machine. When set,
+    /// analysis keeps frames on the GPU until they are analysis-sized.
+    #[serde(default)]
+    pub gpu_scale: Option<String>,
+    /// A test export kept frames on the GPU from NVDEC through scaling and
+    /// concat into NVENC. When set, export skips the GPU -> RAM -> GPU round
+    /// trip for clips that need no CPU-only filter (blur, letterboxing).
+    #[serde(default)]
+    pub gpu_export: bool,
+}
+
+impl DecoderChoice {
+    pub fn software() -> Self {
+        DecoderChoice {
+            hwaccel: None,
+            vendor: Vendor::Software,
+            gpu_scale: None,
+            gpu_export: false,
+        }
+    }
+}
+
+/// GPU scaler that can follow `-hwaccel <hwaccel>` with frames left on the GPU.
+pub fn gpu_scaler_for(hwaccel: &str) -> Option<&'static str> {
+    match hwaccel {
+        "cuda" => Some("scale_cuda"),
+        "qsv" => Some("scale_qsv"),
+        "vaapi" => Some("scale_vaapi"),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -138,6 +169,8 @@ pub fn choose_decoder(os: &str, hwaccels: &[String], has_nvidia: bool) -> Decode
     let pick = |n: &str, v| DecoderChoice {
         hwaccel: Some(n.into()),
         vendor: v,
+        gpu_scale: None,
+        gpu_export: false,
     };
     match os {
         "android" if has("mediacodec") => pick("mediacodec", Vendor::MediaCodec),
@@ -146,10 +179,7 @@ pub fn choose_decoder(os: &str, hwaccels: &[String], has_nvidia: bool) -> Decode
         "windows" if has("qsv") => pick("qsv", Vendor::IntelQsv),
         "windows" if has("d3d11va") => pick("d3d11va", Vendor::Software),
         "linux" if has("vaapi") => pick("vaapi", Vendor::Software),
-        _ => DecoderChoice {
-            hwaccel: None,
-            vendor: Vendor::Software,
-        },
+        _ => DecoderChoice::software(),
     }
 }
 
@@ -249,7 +279,42 @@ pub fn test_encoder(ffmpeg: &str, encoder: &str) -> bool {
 
 /// Decode a tiny H.264 clip with `-hwaccel <hwaccel>` to check it works.
 pub fn test_decoder(ffmpeg: &str, hwaccel: &str) -> bool {
-    let tmp = std::env::temp_dir().join(format!("gmm-hwtest-{}.mp4", std::process::id()));
+    test_decode(ffmpeg, &["-hwaccel", hwaccel], None).unwrap_or(true)
+}
+
+/// Check that frames can stay on the GPU through decode and scaling, the way
+/// analysis uses them (see `media::analysis_decode_args`).
+pub fn test_gpu_scale(ffmpeg: &str, hwaccel: &str, scaler: &str) -> bool {
+    let surface = match hwaccel {
+        "qsv" => "qsv",
+        "vaapi" => "vaapi",
+        _ => "cuda",
+    };
+    let vf = format!("fps=10,{scaler}=w=160:h=90,hwdownload,format=nv12,format=rgb24");
+    test_decode(
+        ffmpeg,
+        &[
+            "-hwaccel",
+            hwaccel,
+            "-hwaccel_output_format",
+            surface,
+            "-extra_hw_frames",
+            "4",
+        ],
+        Some(&vf),
+    )
+    .unwrap_or(false)
+}
+
+/// Decode a generated H.264 clip with `input_args`. `None` when no sample
+/// clip can be made (no libx264 in this FFmpeg).
+fn test_decode(ffmpeg: &str, input_args: &[&str], vf: Option<&str>) -> Option<bool> {
+    static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let tmp = std::env::temp_dir().join(format!(
+        "gmm-hwtest-{}-{}.mp4",
+        std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     let made = crate::media::command(ffmpeg)
         .args([
             "-hide_banner",
@@ -273,19 +338,17 @@ pub fn test_decoder(ffmpeg: &str, hwaccel: &str) -> bool {
         .map(|s| s.success())
         .unwrap_or(false);
     if !made {
-        // Cannot build a sample (no libx264 in this FFmpeg); trust the list.
-        return true;
+        return None;
     }
-    let ok = crate::media::command(ffmpeg)
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-hwaccel",
-            hwaccel,
-            "-i",
-        ])
-        .arg(&tmp)
+    let mut cmd = crate::media::command(ffmpeg);
+    cmd.args(["-hide_banner", "-loglevel", "error"])
+        .args(input_args)
+        .arg("-i")
+        .arg(&tmp);
+    if let Some(vf) = vf {
+        cmd.args(["-vf", vf]);
+    }
+    let ok = cmd
         .args(["-f", "null", "-"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -294,7 +357,7 @@ pub fn test_decoder(ffmpeg: &str, hwaccel: &str) -> bool {
         .map(|o| o.status.success() && o.stderr.is_empty())
         .unwrap_or(false);
     let _ = std::fs::remove_file(&tmp);
-    ok
+    Some(ok)
 }
 
 /// Full probe using an FFmpeg binary.
@@ -340,10 +403,28 @@ pub fn probe_ffmpeg(ffmpeg: &str) -> HwReport {
             report.notes.push(format!(
                 "hardware decode '{hw}' failed a test decode; using CPU decode"
             ));
-            decoder = DecoderChoice {
-                hwaccel: None,
-                vendor: Vendor::Software,
-            };
+            decoder = DecoderChoice::software();
+        } else if let Some(scaler) = gpu_scaler_for(&hw) {
+            if test_gpu_scale(ffmpeg, &hw, scaler) {
+                decoder.gpu_scale = Some(scaler.to_string());
+            } else {
+                report.notes.push(format!(
+                    "{scaler} is unavailable; analysis frames are scaled on the CPU"
+                ));
+            }
+        }
+    }
+    if decoder.gpu_scale.as_deref() == Some("scale_cuda")
+        && report
+            .working_encoders
+            .iter()
+            .any(|e| e.ffmpeg_name == "h264_nvenc")
+    {
+        decoder.gpu_export = crate::export::test_gpu_export(ffmpeg, &decoder);
+        if !decoder.gpu_export {
+            report
+                .notes
+                .push("GPU-resident export failed a test; export filters run on the CPU".into());
         }
     }
     report.decoder = Some(decoder);
