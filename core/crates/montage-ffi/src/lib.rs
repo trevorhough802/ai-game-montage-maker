@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::ffi::{c_char, CStr, CString};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use montage_core::ai::{self, EditCommand};
 use montage_core::engine;
@@ -63,6 +63,13 @@ static NEXT_JOB: AtomicU64 = AtomicU64::new(1);
 
 type R = Result<Value, String>;
 
+/// Lock a mutex even if an earlier call panicked while holding it. Panics are
+/// already turned into error replies, so a poisoned lock must not make every
+/// later engine call fail until the app restarts.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn err<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
@@ -96,13 +103,13 @@ where
         cancel: AtomicBool::new(false),
         started: std::time::Instant::now(),
     });
-    JOBS.lock().unwrap().insert(id, job.clone());
+    lock(&JOBS).insert(id, job.clone());
     std::thread::Builder::new()
         .name(format!("gmm-job-{id}"))
         .spawn(move || {
             let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&job)))
                 .unwrap_or_else(|_| Err("internal error (panic)".into()));
-            let mut s = job.state.lock().unwrap();
+            let mut s = lock(&job.state);
             s.done = true;
             match out {
                 Ok(v) => {
@@ -118,7 +125,7 @@ where
 
 fn report_progress(job: &Job) -> impl Fn(f32, &str) + Sync + '_ {
     move |p, m| {
-        let mut s = job.state.lock().unwrap();
+        let mut s = lock(&job.state);
         s.progress = p;
         s.message = m.to_string();
     }
@@ -134,7 +141,7 @@ fn dispatch(method: &str, p: &Value) -> R {
             "project_extension": montage_core::project::PROJECT_EXTENSION,
         })),
         "init" => {
-            let mut st = STATE.lock().unwrap();
+            let mut st = lock(&STATE);
             if let Some(dir) = opt_param::<PathBuf>(p, "presets_dir")? {
                 st.presets = PresetRegistry::open(dir).map_err(err)?;
             }
@@ -148,7 +155,7 @@ fn dispatch(method: &str, p: &Value) -> R {
             Ok(json!(true))
         }
         "hw_probe" => {
-            let mut st = STATE.lock().unwrap();
+            let mut st = lock(&STATE);
             if opt_param::<bool>(p, "refresh")?.unwrap_or(false) {
                 st.hw = None;
             }
@@ -156,12 +163,10 @@ fn dispatch(method: &str, p: &Value) -> R {
         }
 
         // ---- presets ----
-        "presets_list" => {
-            Ok(serde_json::to_value(STATE.lock().unwrap().presets.list()).map_err(err)?)
-        }
+        "presets_list" => Ok(serde_json::to_value(lock(&STATE).presets.list()).map_err(err)?),
         "preset_get" => {
             let id: String = param(p, "id")?;
-            let st = STATE.lock().unwrap();
+            let st = lock(&STATE);
             let preset = if opt_param::<bool>(p, "base")?.unwrap_or(false) {
                 st.presets.get_base(&id)
             } else {
@@ -196,8 +201,7 @@ fn dispatch(method: &str, p: &Value) -> R {
         }
         "presets_updates" => {
             let index: PresetIndex = param(p, "index")?;
-            serde_json::to_value(STATE.lock().unwrap().presets.updates_available(&index))
-                .map_err(err)
+            serde_json::to_value(lock(&STATE).presets.updates_available(&index)).map_err(err)
         }
         "preset_install" => {
             let text: String = param(p, "json")?;
@@ -216,7 +220,7 @@ fn dispatch(method: &str, p: &Value) -> R {
         "project_new" => {
             let name: String = param(p, "name")?;
             let preset_id: String = opt_param(p, "preset_id")?.unwrap_or_else(|| "fortnite".into());
-            let preset = STATE.lock().unwrap().presets.get(&preset_id).map_err(err)?;
+            let preset = lock(&STATE).presets.get(&preset_id).map_err(err)?;
             serde_json::to_value(Project::new(name, &preset.id, &preset.version)).map_err(err)
         }
         "project_load" => {
@@ -258,7 +262,7 @@ fn dispatch(method: &str, p: &Value) -> R {
         }
         "effective_preset" => {
             let project: Project = param(p, "project")?;
-            let st = STATE.lock().unwrap();
+            let st = lock(&STATE);
             serde_json::to_value(engine::effective_preset(&st.presets, &project).map_err(err)?)
                 .map_err(err)
         }
@@ -268,14 +272,13 @@ fn dispatch(method: &str, p: &Value) -> R {
             let mut project: Project = param(p, "project")?;
             let commands: Vec<EditCommand> = param(p, "commands")?;
             let mut preset =
-                engine::effective_preset(&STATE.lock().unwrap().presets, &project).map_err(err)?;
+                engine::effective_preset(&lock(&STATE).presets, &project).map_err(err)?;
             let report = ai::apply(&mut project, &mut preset, &commands).map_err(err)?;
             Ok(json!({"project": project, "report": report}))
         }
         "ai_prompt" => {
             let project: Project = param(p, "project")?;
-            let preset =
-                engine::effective_preset(&STATE.lock().unwrap().presets, &project).map_err(err)?;
+            let preset = engine::effective_preset(&lock(&STATE).presets, &project).map_err(err)?;
             Ok(
                 json!({"system": ai::system_prompt(&preset), "context": ai::project_context(&project)}),
             )
@@ -291,7 +294,7 @@ fn dispatch(method: &str, p: &Value) -> R {
             let project_path: PathBuf = param(p, "project_path")?;
             let only: Option<String> = opt_param(p, "media_id")?;
             let (preset, registry, paths, hw) = {
-                let mut st = STATE.lock().unwrap();
+                let mut st = lock(&STATE);
                 let preset = engine::effective_preset(&st.presets, &project).map_err(err)?;
                 let hw = hw_report(&mut st);
                 (preset, st.registry.clone(), st.paths.clone(), hw)
@@ -319,7 +322,7 @@ fn dispatch(method: &str, p: &Value) -> R {
             let project_path: PathBuf = param(p, "project_path")?;
             let output: PathBuf = param(p, "output")?;
             let (paths, hw) = {
-                let mut st = STATE.lock().unwrap();
+                let mut st = lock(&STATE);
                 let hw = hw_report(&mut st);
                 (st.paths.clone(), hw)
             };
@@ -346,7 +349,7 @@ fn dispatch(method: &str, p: &Value) -> R {
                 .get(&id)
                 .cloned()
                 .ok_or("unknown job")?;
-            let s = job.state.lock().unwrap();
+            let s = lock(&job.state);
             let elapsed = job.started.elapsed().as_secs_f64();
             // Simple linear estimate; only shown once there is enough signal.
             let eta = (s.progress > 0.02 && !s.done)
@@ -362,13 +365,13 @@ fn dispatch(method: &str, p: &Value) -> R {
             });
             if s.done {
                 drop(s);
-                JOBS.lock().unwrap().remove(&id);
+                lock(&JOBS).remove(&id);
             }
             Ok(v)
         }
         "job_cancel" => {
             let id: u64 = param(p, "job")?;
-            if let Some(job) = JOBS.lock().unwrap().get(&id) {
+            if let Some(job) = lock(&JOBS).get(&id) {
                 job.cancel.store(true, Ordering::Relaxed);
             }
             Ok(json!(true))
@@ -430,6 +433,18 @@ mod tests {
         .unwrap();
         assert_eq!(v["ok"], true, "{method}: {v}");
         v["result"].clone()
+    }
+
+    #[test]
+    fn engine_survives_panic_while_state_is_locked() {
+        let _ = std::thread::spawn(|| {
+            let _guard = lock(&STATE);
+            panic!("simulated bug while holding engine state");
+        })
+        .join();
+        assert!(STATE.is_poisoned());
+        let list = call("presets_list", json!({}));
+        assert_eq!(list[0]["id"], "fortnite");
     }
 
     #[test]

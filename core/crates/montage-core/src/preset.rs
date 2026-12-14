@@ -511,15 +511,26 @@ impl PresetRegistry {
             }
         }
         for (path, name) in json_files(&dir.join("user"))? {
+            // A damaged user file (crash mid-write by an older build, hand
+            // edit gone wrong) must not stop the engine from starting. Move it
+            // aside instead of deleting it so the user's work can be recovered,
+            // and so a later save does not silently overwrite it.
             if let Some(id) = name.strip_suffix(".patch") {
-                let text = std::fs::read_to_string(&path).map_err(|e| Error::io(&path, e))?;
-                reg.patches
-                    .insert(id.to_string(), serde_json::from_str(&text)?);
+                match read_patch(&path) {
+                    Ok(patch) => {
+                        reg.patches.insert(id.to_string(), patch);
+                    }
+                    Err(e) => quarantine(&path, &e),
+                }
             } else {
-                let p = read_preset(&path)?;
-                reg.base
-                    .entry(p.id.clone())
-                    .or_insert((p, PresetSource::UserCreated));
+                match read_preset(&path) {
+                    Ok(p) => {
+                        reg.base
+                            .entry(p.id.clone())
+                            .or_insert((p, PresetSource::UserCreated));
+                    }
+                    Err(e) => quarantine(&path, &e),
+                }
             }
         }
         reg.dir = Some(dir);
@@ -657,6 +668,30 @@ fn read_preset(path: &Path) -> Result<Preset> {
     Preset::from_json(&text)
 }
 
+fn read_patch(path: &Path) -> Result<Value> {
+    let text = std::fs::read_to_string(path).map_err(|e| Error::io(path, e))?;
+    let v: Value = serde_json::from_str(&text)?;
+    if !v.is_object() {
+        return Err(Error::InvalidPreset(format!(
+            "{}: preset edits must be a JSON object",
+            path.display()
+        )));
+    }
+    Ok(v)
+}
+
+/// Rename an unreadable user file to `<name>.json.corrupt` so it is skipped
+/// from now on but kept for manual recovery.
+fn quarantine(path: &Path, err: &Error) {
+    let dest = path.with_extension("json.corrupt");
+    eprintln!(
+        "preset: skipping unreadable {} ({err}); kept as {}",
+        path.display(),
+        dest.display()
+    );
+    let _ = std::fs::rename(path, &dest);
+}
+
 fn write_json(path: &Path, v: &Value) -> Result<()> {
     write_atomic(path, &serde_json::to_string_pretty(v)?)
 }
@@ -728,6 +763,24 @@ mod tests {
         let reg = PresetRegistry::open(dir.path()).unwrap();
         let builtin = PresetRegistry::builtin_only().get("fortnite").unwrap();
         assert_eq!(reg.get("fortnite").unwrap().version, builtin.version);
+    }
+
+    #[test]
+    fn corrupt_user_files_are_quarantined_not_fatal() {
+        let dir = tempfile::tempdir().unwrap();
+        PresetRegistry::open(dir.path()).unwrap();
+        let user = dir.path().join("user");
+        std::fs::write(user.join("fortnite.patch.json"), "{\"clip\": {").unwrap();
+        std::fs::write(user.join("mine.json"), "not json").unwrap();
+        let reg = PresetRegistry::open(dir.path()).unwrap();
+        assert!(!reg.list().iter().any(|i| i.has_user_edits));
+        assert!(reg.get("fortnite").is_ok());
+        assert!(user.join("fortnite.patch.json.corrupt").exists());
+        assert!(user.join("mine.json.corrupt").exists());
+        assert!(!user.join("mine.json").exists());
+        // Re-opening is clean and leaves the quarantined copies alone.
+        PresetRegistry::open(dir.path()).unwrap();
+        assert!(user.join("mine.json.corrupt").exists());
     }
 
     #[test]
