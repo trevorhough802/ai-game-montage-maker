@@ -68,6 +68,7 @@ class AppState extends ChangeNotifier {
   List<Json> presets = [];
   AppSettings settings = AppSettings();
   late Directory _supportDir;
+  Future<void> _settingsWrite = Future.value();
 
   Json? project;
   String? projectPath;
@@ -225,8 +226,20 @@ class AppState extends ChangeNotifier {
   /// Persist settings. With [reconfigure], also hand new FFmpeg paths to the
   /// engine and re-run the hardware probe.
   Future<void> saveSettings({bool reconfigure = false}) async {
+    // Write to a temp file and rename over the old one, so a crash or power
+    // loss mid-write can't leave an empty settings file (and lose the recent
+    // projects list).
+    // Writes are chained so two quick saves can't race on the temp file.
+    final text = jsonEncode(settings.toJson());
     final f = File(p.join(_supportDir.path, 'settings.json'));
-    await f.writeAsString(jsonEncode(settings.toJson()));
+    _settingsWrite = _settingsWrite.then((_) async {
+      final tmp = File('${f.path}.tmp');
+      await tmp.writeAsString(text, flush: true);
+      await tmp.rename(f.path);
+    }).catchError((Object e) {
+      lastError = 'Could not save settings: $e';
+    });
+    await _settingsWrite;
     if (reconfigure && engineOk) {
       await engine.call('init', {'ffmpeg': settings.ffmpegPath, 'ffprobe': settings.ffprobePath});
       await refreshHardware(refresh: true);
@@ -404,11 +417,15 @@ class AppState extends ChangeNotifier {
 
   void reorderClip(int from, int to) => edit((pj) {
         final list = (pj['timeline'] as List);
+        // Ids are renumbered by position, so remember which clip was selected
+        // and point the selection at its new id afterwards.
+        final selected = list.cast<Json>().where((c) => c['id'] == selectedClipId).firstOrNull;
         final c = list.removeAt(from);
         list.insert(to > from ? to - 1 : to, c);
         for (var i = 0; i < list.length; i++) {
           (list[i] as Json)['id'] = 'c${i + 1}';
         }
+        if (selected != null) selectedClipId = selected['id'] as String;
       });
 
   void updateClip(String id, Json changes) => edit((pj) {
@@ -428,11 +445,22 @@ class AppState extends ChangeNotifier {
 
   void addMomentAsClip(Json moment, {double pre = 4, double post = 2.5}) => edit((pj) {
         final list = (pj['timeline'] as List);
+        var n = list.length + 1;
+        while (list.any((c) => (c as Json)['id'] == 'c$n')) {
+          n++;
+        }
+        // Don't run the clip past the end of the footage (a moment near the
+        // end would otherwise export a short black/frozen tail).
+        final media = ((pj['media'] as List?) ?? const []).cast<Json>();
+        final info = media.where((m) => m['id'] == moment['media_id']).firstOrNull?['info'] as Json?;
+        final duration = (info?['duration_s'] as num?)?.toDouble();
+        var out = (moment['end_s'] as num).toDouble() + post;
+        if (duration != null && duration > 0 && out > duration) out = duration;
         list.add({
-          'id': 'c${list.length + 1}',
+          'id': 'c$n',
           'media_id': moment['media_id'],
           'in_s': ((moment['start_s'] as num) - pre).clamp(0, double.infinity),
-          'out_s': (moment['end_s'] as num) + post,
+          'out_s': out,
           'speed': 1.0,
           'title': moment['title'],
           'score': moment['score'],
