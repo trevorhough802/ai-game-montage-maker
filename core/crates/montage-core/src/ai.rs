@@ -167,15 +167,44 @@ pub fn project_context(project: &Project) -> Value {
     })
 }
 
-/// Pull the JSON object out of a model reply (tolerates code fences / chatter).
+/// Pull the JSON object out of a model reply (tolerates code fences / chatter,
+/// including stray braces before or after the object).
 pub fn parse_response(text: &str) -> Result<AiResponse> {
-    let start = text
-        .find('{')
-        .ok_or_else(|| Error::Other("AI reply contained no JSON".into()))?;
-    let end = text
-        .rfind('}')
-        .ok_or_else(|| Error::Other("AI reply contained no JSON".into()))?;
-    Ok(serde_json::from_str(&text[start..=end])?)
+    let mut first_err = None;
+    for (start, _) in text.match_indices('{') {
+        // Parse one value from here and ignore whatever trails it.
+        let mut values = serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>();
+        match values.next() {
+            // Skip stray objects (e.g. a rect quoted in the chatter).
+            Some(Ok(v @ Value::Object(_)))
+                if v.get("commands").is_some() || v.get("reply").is_some() =>
+            {
+                match serde_json::from_value::<AiResponse>(v) {
+                    Ok(r) => return Ok(r),
+                    Err(e) => {
+                        first_err.get_or_insert(e);
+                    }
+                }
+            }
+            Some(Err(e)) => {
+                first_err.get_or_insert(e);
+            }
+            _ => {}
+        }
+    }
+    Err(match first_err {
+        Some(e) => e.into(),
+        None => Error::Other("AI reply contained no JSON".into()),
+    })
+}
+
+/// Length of a media file in source seconds, if known.
+fn media_duration(p: &Project, media_id: &str) -> Option<f64> {
+    p.media(media_id)
+        .and_then(|m| m.info.as_ref())
+        .map(|i| i.duration_s)
+        .or_else(|| p.analyses.get(media_id).map(|a| a.duration_s))
+        .filter(|d| d.is_finite() && *d > 0.0)
 }
 
 fn clip_index(p: &Project, id: &str) -> Result<usize> {
@@ -308,8 +337,12 @@ fn apply_one(p: &mut Project, preset: &mut Preset, cmd: &EditCommand) -> Result<
             out_s,
         } => {
             let i = clip_index(p, clip_id)?;
+            let dur = media_duration(p, &p.timeline[i].media_id).unwrap_or(f64::INFINITY);
             let c = &mut p.timeline[i];
-            let (ni, no) = (in_s.unwrap_or(c.in_s).max(0.0), out_s.unwrap_or(c.out_s));
+            let (ni, no) = (
+                in_s.unwrap_or(c.in_s).max(0.0),
+                out_s.unwrap_or(c.out_s).min(dur),
+            );
             if no <= ni {
                 return Err(Error::Other(format!(
                     "trim of {clip_id} would leave no video"
@@ -341,16 +374,19 @@ fn apply_one(p: &mut Project, preset: &mut Preset, cmd: &EditCommand) -> Result<
                 if p.media(mid).is_none() {
                     return Err(Error::NotFound(format!("media '{mid}'")));
                 }
-                let dur = p
-                    .media(mid)
-                    .and_then(|m| m.info.as_ref())
-                    .map(|i| i.duration_s)
-                    .unwrap_or(f64::MAX / 4.0);
+                let dur = media_duration(p, mid).unwrap_or(f64::MAX / 4.0);
+                let start = start_s.unwrap_or(0.0).max(0.0);
+                let end = end_s.unwrap_or(dur).min(dur);
+                if end <= start {
+                    return Err(Error::Other(format!(
+                        "blur '{label}' on {mid} would cover no time ({start:.1}s - {end:.1}s)"
+                    )));
+                }
                 let mut b = BlurRegion::new_static(
                     next_blur_id(p),
                     mid.clone(),
-                    start_s.unwrap_or(0.0),
-                    end_s.unwrap_or(dur),
+                    start,
+                    end,
                     rect.clamped(),
                 );
                 b.label = label.clone();
@@ -512,6 +548,47 @@ mod tests {
         .unwrap();
         assert_eq!(p.timeline.len(), 1);
         assert_eq!(p.timeline[0].id, "c1");
+    }
+
+    #[test]
+    fn parses_reply_with_braces_in_chatter() {
+        let text = "Plan {draft} for {\"x\":0.1}: done.\n{\"reply\":\"Ok\",\"commands\":[{\"op\":\"rebuild_montage\"}]}\nLet me know {anything} else!";
+        let r = parse_response(text).unwrap();
+        assert_eq!(r.reply, "Ok");
+        assert_eq!(r.commands, vec![EditCommand::RebuildMontage]);
+        assert!(parse_response("no json here").is_err());
+        assert!(parse_response("{not json}").is_err());
+    }
+
+    #[test]
+    fn trim_and_blur_stay_inside_the_media() {
+        let mut p = project();
+        let mut preset = PresetRegistry::builtin_only().get("fortnite").unwrap();
+        apply(&mut p, &mut preset, &[EditCommand::RebuildMontage]).unwrap();
+        apply(
+            &mut p,
+            &mut preset,
+            &[EditCommand::TrimClip {
+                clip_id: "c3".into(),
+                in_s: None,
+                out_s: Some(9999.0),
+            }],
+        )
+        .unwrap();
+        assert_eq!(p.timeline[2].out_s, 600.0);
+
+        let blur = |start_s, end_s| EditCommand::AddBlur {
+            label: "x".into(),
+            rect: NormRect::new(0.0, 0.0, 0.1, 0.1),
+            media_id: Some("v1".into()),
+            start_s,
+            end_s,
+            style: None,
+            strength: None,
+        };
+        apply(&mut p, &mut preset, &[blur(Some(10.0), Some(5000.0))]).unwrap();
+        assert_eq!(p.blur_regions[0].end_s, 600.0);
+        assert!(apply(&mut p, &mut preset, &[blur(Some(30.0), Some(20.0))]).is_err());
     }
 
     #[test]
