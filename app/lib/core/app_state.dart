@@ -118,7 +118,9 @@ class AppState extends ChangeNotifier {
 
   double get timelineDuration => timeline.fold(0.0, (s, c) {
         final len = ((c['out_s'] as num) - (c['in_s'] as num)).toDouble();
-        return s + len / ((c['speed'] as num?)?.toDouble() ?? 1.0);
+        // Same floor as the engine, so a 0 speed can't produce Infinity.
+        final speed = ((c['speed'] as num?)?.toDouble() ?? 1.0).clamp(0.01, double.infinity);
+        return s + (len < 0 ? 0.0 : len) / speed;
       });
 
   Future<void> init() async {
@@ -311,7 +313,8 @@ class AppState extends ChangeNotifier {
     final m = media.where((m) => m['id'] == mediaId).firstOrNull;
     if (m == null || projectPath == null) return null;
     final rel = m['path'] as String;
-    final isAbs = rel.startsWith('/') || RegExp(r'^[A-Za-z]:[\\/]').hasMatch(rel);
+    // Mirrors the engine's from_portable: POSIX, UNC (\\server\share) and drive paths.
+    final isAbs = rel.startsWith('/') || rel.startsWith(r'\') || RegExp(r'^[A-Za-z]:[\\/]').hasMatch(rel);
     final candidate = isAbs ? rel : p.joinAll([p.dirname(projectPath!), ...rel.split('/')]);
     if (File(candidate).existsSync()) return candidate;
     final orig = m['original_path'] as String?;
@@ -333,13 +336,18 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Keep a clip selected so the preview always has something to show.
+  /// Keep a clip selected so the preview always has something to show, and
+  /// drop a blur selection whose region no longer exists.
   void _ensureSelection(Json proj) {
     final clips = ((proj['timeline'] as List?) ?? const []).cast<Json>();
     if (clips.isEmpty) {
       selectedClipId = null;
     } else if (!clips.any((c) => c['id'] == selectedClipId)) {
       selectedClipId = clips.first['id'] as String;
+    }
+    final blurs = ((proj['blur_regions'] as List?) ?? const []).cast<Json>();
+    if (selectedBlurId != null && !blurs.any((b) => b['id'] == selectedBlurId)) {
+      selectedBlurId = null;
     }
   }
 
@@ -355,6 +363,8 @@ class AppState extends ChangeNotifier {
     if (_undo.isEmpty || project == null) return;
     _redo.add(project!);
     project = _undo.removeLast();
+    // The restored project may not contain the selected clip or blur.
+    _ensureSelection(project!);
     dirty = true;
     notifyListeners();
   }
@@ -363,6 +373,8 @@ class AppState extends ChangeNotifier {
     if (_redo.isEmpty || project == null) return;
     _undo.add(project!);
     project = _redo.removeLast();
+    // The restored project may not contain the selected clip or blur.
+    _ensureSelection(project!);
     dirty = true;
     notifyListeners();
   }

@@ -195,7 +195,12 @@ impl Project {
             return Ok(&self.media[i]);
         }
         let base = project_path.parent().unwrap_or(Path::new(""));
-        let id = format!("v{}", self.media.len() + 1);
+        // Ids must stay unique even if entries were removed or hand-edited, since
+        // analyses, clips and blur regions refer to media by id.
+        let id = (self.media.len() + 1..)
+            .map(|n| format!("v{n}"))
+            .find(|id| self.media(id).is_none())
+            .expect("an unused media id");
         self.media.push(MediaRef {
             id,
             path: portable_path(media_path, base),
@@ -288,7 +293,20 @@ pub fn portable_path(p: &Path, base: &Path) -> String {
             })
             .collect::<Vec<_>>()
             .join("/"),
-        Err(_) => pa.to_string_lossy().into_owned(),
+        Err(_) => strip_verbatim(&pa.to_string_lossy()),
+    }
+}
+
+/// `canonicalize` on Windows returns verbatim paths (`\\?\D:\clips\a.mp4`).
+/// Store the plain form instead: it is what users recognise, and the app's
+/// absolute-path check and other tools understand it.
+fn strip_verbatim(s: &str) -> String {
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        s.to_string()
     }
 }
 
@@ -386,5 +404,36 @@ mod tests {
             from_portable("a/b.mp4", Path::new("/x")),
             PathBuf::from("/x/a/b.mp4")
         );
+    }
+
+    #[test]
+    fn absolute_paths_drop_windows_verbatim_prefix() {
+        assert_eq!(strip_verbatim(r"\\?\D:\clips\a.mp4"), r"D:\clips\a.mp4");
+        assert_eq!(
+            strip_verbatim(r"\\?\UNC\nas\share\a.mp4"),
+            r"\\nas\share\a.mp4"
+        );
+        assert_eq!(strip_verbatim("/home/me/a.mp4"), "/home/me/a.mp4");
+    }
+
+    #[test]
+    fn media_ids_stay_unique_after_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj_path = dir.path().join("p.gmmproj");
+        let mut p = Project::new("T", "fortnite", "1");
+        for (name, byte) in [("a.mp4", 1u8), ("b.mp4", 2), ("c.mp4", 3)] {
+            let f = dir.path().join(name);
+            std::fs::write(&f, vec![byte; 64]).unwrap();
+            if name != "c.mp4" {
+                p.add_media(&f, &proj_path).unwrap();
+            }
+        }
+        p.media.remove(0); // leaves only v2
+        let id = p
+            .add_media(&dir.path().join("c.mp4"), &proj_path)
+            .unwrap()
+            .id
+            .clone();
+        assert_eq!(id, "v3");
     }
 }
