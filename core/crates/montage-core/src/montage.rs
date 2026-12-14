@@ -51,6 +51,8 @@ pub fn build_timeline(
     let mut cands: Vec<TimelineClip> = vec![];
     for m in inputs {
         let mut per: Vec<TimelineClip> = vec![];
+        // Score of the single best moment in each clip of `per`, which names the clip.
+        let mut best: Vec<f32> = vec![];
         let mut sorted: Vec<&Moment> = m
             .moments
             .iter()
@@ -64,11 +66,11 @@ pub fn build_timeline(
                 if in_s - last.out_s <= clip.merge_gap_s as f64 {
                     last.out_s = last.out_s.max(out_s);
                     last.score += mo.score;
-                    last.title = if last.score >= mo.score {
-                        last.title.clone()
-                    } else {
-                        mo.title.clone()
-                    };
+                    let top = best.last_mut().expect("one best score per clip");
+                    if mo.score > *top {
+                        *top = mo.score;
+                        last.title = mo.title.clone();
+                    }
                     last.moment_ids.push(mo.id.clone());
                     continue;
                 }
@@ -84,6 +86,7 @@ pub fn build_timeline(
                 moment_ids: vec![mo.id.clone()],
                 locked: false,
             });
+            best.push(mo.score);
         }
         // Cap clip length, keeping the end (the payoff) of long fights.
         for c in &mut per {
@@ -180,6 +183,8 @@ mod tests {
         assert_eq!(tl.len(), 3);
         assert_eq!((tl[0].in_s, tl[0].out_s), (6.0, 20.0));
         assert_eq!(tl[0].moment_ids, vec!["a", "b"]);
+        // A merged clip is named after its best moment, not the first one.
+        assert_eq!(tl[0].title, "b");
 
         mon.target_duration_s = 22.0; // fits c (7s) + a/b (14s), not e
         let tl = build_timeline(&input, &clip, &mon);

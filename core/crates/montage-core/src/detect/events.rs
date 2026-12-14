@@ -205,8 +205,15 @@ fn title_for(preset: &Preset, events: &[Event], cluster: &[usize], combos: &[Com
     if let Some(best) = combos.iter().max_by(|a, b| a.bonus.total_cmp(&b.bonus)) {
         return best.label.clone();
     }
-    let mut kinds: Vec<&str> = cluster.iter().map(|&i| events[i].kind.as_str()).collect();
-    kinds.dedup();
+    // Each kind once, in order of first appearance ("Elim + Headshot", not
+    // "Elim + Headshot + Elim").
+    let mut kinds: Vec<&str> = vec![];
+    for &i in cluster {
+        let k = events[i].kind.as_str();
+        if !kinds.contains(&k) {
+            kinds.push(k);
+        }
+    }
     let labels: Vec<String> = kinds
         .iter()
         .map(|k| {
@@ -291,5 +298,24 @@ mod tests {
         assert_eq!(moments[0].counts["elimination"], 3);
         assert!(moments[0].score > moments[1].score);
         assert!(moments[1].title.contains("Elimination") && moments[1].title.contains("Headshot"));
+    }
+
+    #[test]
+    fn title_lists_each_kind_once() {
+        let preset = PresetRegistry::builtin_only().get("fortnite").unwrap();
+        let ev = |kind: &str, t: f64| Event {
+            kind: kind.into(),
+            t,
+            strength: 1.0,
+        };
+        let events = vec![
+            ev("elimination", 10.0),
+            ev("headshot", 11.0),
+            ev("elimination", 30.0),
+        ];
+        assert_eq!(
+            title_for(&preset, &events, &[0, 1, 2], &[]),
+            "Elimination + Headshot"
+        );
     }
 }

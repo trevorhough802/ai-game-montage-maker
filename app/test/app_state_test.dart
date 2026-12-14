@@ -1,0 +1,41 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:montage_maker/core/app_state.dart';
+
+Json _project() => {
+      'media': <dynamic>[],
+      'timeline': <dynamic>[
+        {'id': 'c1', 'media_id': 'v1', 'in_s': 0.0, 'out_s': 4.0, 'speed': 1.0},
+      ],
+      'blur_regions': <dynamic>[],
+    };
+
+void main() {
+  test('undo drops a selection that no longer exists', () {
+    final s = AppState()..project = _project();
+    s.selectClip('c1');
+    s.addMomentAsClip({'media_id': 'v1', 'start_s': 10, 'end_s': 12, 'id': 'm1', 'title': 'Elim', 'score': 10});
+    s.selectClip('c2');
+    final blur = s.addBlur(mediaId: 'v1', start: 0, end: 1, rect: {'x': 0, 'y': 0, 'w': 0.1, 'h': 0.1});
+    expect(s.selectedBlurId, blur);
+
+    s.undo(); // removes the blur
+    expect(s.selectedBlurId, isNull);
+    s.undo(); // removes clip c2
+    expect(s.selectedClipId, 'c1');
+    s.redo();
+    expect(s.timeline.length, 2);
+    expect(s.selectedClipId, 'c1');
+  });
+
+  test('timeline duration ignores bad speed and reversed clips', () {
+    final s = AppState()
+      ..project = {
+        'timeline': <dynamic>[
+          {'id': 'c1', 'in_s': 0, 'out_s': 4, 'speed': 2},
+          {'id': 'c2', 'in_s': 0, 'out_s': 1, 'speed': 0},
+          {'id': 'c3', 'in_s': 5, 'out_s': 3},
+        ],
+      };
+    expect(s.timelineDuration, closeTo(2 + 100, 1e-9));
+  });
+}
