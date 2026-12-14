@@ -17,7 +17,10 @@ pub struct BlurRegion {
     pub media_id: String,
     pub start_s: f64,
     pub end_s: f64,
-    /// Sorted by time. With one keyframe the region is static.
+    /// Sorted by time. With one keyframe the region is static. Loading
+    /// sorts them and drops keyframes with a non-finite time, so hand-edited
+    /// or AI-written projects can't make the rectangle jump around.
+    #[serde(deserialize_with = "sorted_keyframes")]
     pub keyframes: Vec<BlurKeyframe>,
     #[serde(default)]
     pub style: BlurStyle,
@@ -26,6 +29,16 @@ pub struct BlurRegion {
     pub strength: u32,
     #[serde(default = "yes")]
     pub enabled: bool,
+}
+
+fn sorted_keyframes<'de, D>(d: D) -> Result<Vec<BlurKeyframe>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let mut k = Vec::<BlurKeyframe>::deserialize(d)?;
+    k.retain(|kf| kf.t.is_finite());
+    k.sort_by(|a, b| a.t.total_cmp(&b.t));
+    Ok(k)
 }
 
 fn default_strength() -> u32 {
@@ -156,5 +169,16 @@ mod tests {
         let segs = r.segments(10.0, 20.0, 0.25);
         assert_eq!(segs.len(), 1);
         assert_eq!((segs[0].start_s, segs[0].end_s), (10.0, 20.0));
+    }
+
+    #[test]
+    fn loading_sorts_out_of_order_keyframes() {
+        let json = r#"{"id":"b1","media_id":"v1","start_s":0.0,"end_s":2.0,"keyframes":[
+            {"t":2.0,"rect":{"x":0.5,"y":0.0,"w":0.1,"h":0.1}},
+            {"t":0.0,"rect":{"x":0.0,"y":0.0,"w":0.1,"h":0.1}}]}"#;
+        let r: BlurRegion = serde_json::from_str(json).unwrap();
+        assert_eq!(r.keyframes[0].t, 0.0);
+        let mid = r.rect_at(1.0).unwrap();
+        assert!((mid.x - 0.25).abs() < 1e-4);
     }
 }
