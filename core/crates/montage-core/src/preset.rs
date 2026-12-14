@@ -497,7 +497,11 @@ impl PresetRegistry {
             std::fs::create_dir_all(&d).map_err(|e| Error::io(&d, e))?;
         }
         for (path, name) in json_files(&dir.join("downloaded"))? {
-            let p = read_preset(&path)?;
+            // A damaged download must not stop the engine from starting: fall
+            // back to the built-in preset; the next update check replaces it.
+            let Ok(p) = read_preset(&path) else {
+                continue;
+            };
             let newer = reg
                 .base
                 .get(&p.id)
@@ -620,7 +624,7 @@ impl PresetRegistry {
         }
         if let Some(dir) = &self.dir {
             let path = dir.join("downloaded").join(format!("{}.json", p.id));
-            std::fs::write(&path, preset_json).map_err(|e| Error::io(&path, e))?;
+            write_atomic(&path, preset_json)?;
         }
         self.base
             .insert(p.id.clone(), (p.clone(), PresetSource::Downloaded));
@@ -654,7 +658,12 @@ fn read_preset(path: &Path) -> Result<Preset> {
 }
 
 fn write_json(path: &Path, v: &Value) -> Result<()> {
-    let text = serde_json::to_string_pretty(v)?;
+    write_atomic(path, &serde_json::to_string_pretty(v)?)
+}
+
+/// Write via a temp file + rename so an interrupted write (crash, power loss,
+/// app killed on Android) never leaves a truncated preset behind.
+fn write_atomic(path: &Path, text: &str) -> Result<()> {
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, text).map_err(|e| Error::io(&tmp, e))?;
     std::fs::rename(&tmp, path).map_err(|e| Error::io(path, e))
@@ -705,6 +714,35 @@ mod tests {
         assert_eq!(eff.clip.pre_roll_s, 7.5);
         assert_eq!(eff.clip.post_roll_s, 3.25);
         assert!(reg.list()[0].has_user_edits);
+    }
+
+    #[test]
+    fn corrupt_download_falls_back_to_builtin() {
+        let dir = tempfile::tempdir().unwrap();
+        PresetRegistry::open(dir.path()).unwrap();
+        std::fs::write(
+            dir.path().join("downloaded").join("fortnite.json"),
+            "{\"trunc",
+        )
+        .unwrap();
+        let reg = PresetRegistry::open(dir.path()).unwrap();
+        let builtin = PresetRegistry::builtin_only().get("fortnite").unwrap();
+        assert_eq!(reg.get("fortnite").unwrap().version, builtin.version);
+    }
+
+    #[test]
+    fn install_update_leaves_no_temp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut reg = PresetRegistry::open(dir.path()).unwrap();
+        let mut newer = reg.get_base("fortnite").unwrap();
+        newer.version = "2099.1.0".into();
+        reg.install_update(&newer.to_json_pretty().unwrap())
+            .unwrap();
+        let names: Vec<_> = std::fs::read_dir(dir.path().join("downloaded"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(names, vec!["fortnite.json".to_string()]);
     }
 
     #[test]

@@ -38,4 +38,39 @@ void main() {
       };
     expect(s.timelineDuration, closeTo(2 + 100, 1e-9));
   });
+
+  test('reordering keeps the same clip selected', () {
+    final s = AppState()
+      ..project = {
+        'timeline': <dynamic>[
+          {'id': 'c1', 'title': 'A', 'in_s': 0, 'out_s': 1},
+          {'id': 'c2', 'title': 'B', 'in_s': 0, 'out_s': 1},
+          {'id': 'c3', 'title': 'C', 'in_s': 0, 'out_s': 1},
+        ],
+        'blur_regions': <dynamic>[],
+      };
+    s.selectClip('c3');
+    s.reorderClip(2, 0); // move C to the front
+    expect(s.timeline.map((c) => c['title']), ['C', 'A', 'B']);
+    final selected = s.timeline.firstWhere((c) => c['id'] == s.selectedClipId);
+    expect(selected['title'], 'C');
+  });
+
+  test('moment clips stay inside the footage and get unique ids', () {
+    final s = AppState()
+      ..project = {
+        'media': <dynamic>[
+          {'id': 'v1', 'info': {'duration_s': 30.0}},
+        ],
+        'timeline': <dynamic>[
+          {'id': 'c2', 'media_id': 'v1', 'in_s': 0, 'out_s': 1},
+        ],
+        'blur_regions': <dynamic>[],
+      };
+    s.addMomentAsClip({'media_id': 'v1', 'start_s': 27, 'end_s': 29, 'id': 'm1', 'title': 'Elim', 'score': 5});
+    final clip = s.timeline.last;
+    expect(clip['id'], isNot('c2'));
+    expect(clip['out_s'], 30.0);
+    expect(clip['in_s'], 23);
+  });
 }
