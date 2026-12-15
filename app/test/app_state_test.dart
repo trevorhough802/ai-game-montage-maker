@@ -73,4 +73,58 @@ void main() {
     expect(clip['out_s'], 30.0);
     expect(clip['in_s'], 23);
   });
+
+  test('removing a clip selects its neighbour and keeps other selections', () {
+    Json three() => {
+          'timeline': <dynamic>[
+            {'id': 'c1', 'title': 'A', 'in_s': 0, 'out_s': 1},
+            {'id': 'c2', 'title': 'B', 'in_s': 0, 'out_s': 1},
+            {'id': 'c3', 'title': 'C', 'in_s': 0, 'out_s': 1},
+          ],
+          'blur_regions': <dynamic>[],
+        };
+    String selectedTitle(AppState s) => s.timeline.firstWhere((c) => c['id'] == s.selectedClipId)['title'] as String;
+
+    final s = AppState()..project = three();
+    s.selectClip('c2');
+    s.removeClip('c2');
+    expect(selectedTitle(s), 'C');
+    s.removeClip(s.selectedClipId!); // removing the last clip selects the new last
+    expect(selectedTitle(s), 'A');
+
+    final t = AppState()..project = three();
+    t.selectClip('c3');
+    t.removeClip('c1'); // C is renumbered to c2 but stays selected
+    expect(selectedTitle(t), 'C');
+  });
+
+  test('typed trims keep start before end and inside the footage', () {
+    final s = AppState()
+      ..project = {
+        'media': <dynamic>[
+          {'id': 'v1', 'info': {'duration_s': 30.0}},
+        ],
+        'timeline': <dynamic>[
+          {'id': 'c1', 'media_id': 'v1', 'in_s': 2.0, 'out_s': 6.0, 'speed': 1.0},
+        ],
+        'blur_regions': <dynamic>[],
+      };
+    Json clip() => s.timeline.first;
+
+    s.updateClip('c1', {'in_s': 9.0}); // start typed past the end
+    expect(clip()['in_s'], closeTo(5.9, 1e-9));
+    expect(clip()['out_s'], 6.0);
+
+    s.updateClip('c1', {'out_s': 1.0}); // end typed before the start
+    expect(clip()['out_s'], closeTo(6.0, 1e-9));
+
+    s.updateClip('c1', {'out_s': 99.0}); // past the end of the footage
+    expect(clip()['out_s'], 30.0);
+
+    s.updateClip('c1', {'in_s': -3.0});
+    expect(clip()['in_s'], 0.0);
+
+    s.updateClip('c1', {'in_s': double.nan});
+    expect(clip()['in_s'], 0.0);
+  });
 }

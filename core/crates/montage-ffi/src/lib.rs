@@ -176,22 +176,12 @@ fn dispatch(method: &str, p: &Value) -> R {
         }
         "preset_save" => {
             let preset: Preset = param(p, "preset")?;
-            STATE
-                .lock()
-                .unwrap()
-                .presets
-                .save_user_edit(&preset)
-                .map_err(err)?;
+            lock(&STATE).presets.save_user_edit(&preset).map_err(err)?;
             Ok(json!(true))
         }
         "preset_reset" => {
             let id: String = param(p, "id")?;
-            STATE
-                .lock()
-                .unwrap()
-                .presets
-                .reset_user_edits(&id)
-                .map_err(err)?;
+            lock(&STATE).presets.reset_user_edits(&id).map_err(err)?;
             Ok(json!(true))
         }
         "preset_validate" => {
@@ -205,15 +195,8 @@ fn dispatch(method: &str, p: &Value) -> R {
         }
         "preset_install" => {
             let text: String = param(p, "json")?;
-            serde_json::to_value(
-                STATE
-                    .lock()
-                    .unwrap()
-                    .presets
-                    .install_update(&text)
-                    .map_err(err)?,
-            )
-            .map_err(err)
+            serde_json::to_value(lock(&STATE).presets.install_update(&text).map_err(err)?)
+                .map_err(err)
         }
 
         // ---- projects ----
@@ -343,12 +326,7 @@ fn dispatch(method: &str, p: &Value) -> R {
         }
         "job_status" => {
             let id: u64 = param(p, "job")?;
-            let job = JOBS
-                .lock()
-                .unwrap()
-                .get(&id)
-                .cloned()
-                .ok_or("unknown job")?;
+            let job = lock(&JOBS).get(&id).cloned().ok_or("unknown job")?;
             let s = lock(&job.state);
             let elapsed = job.started.elapsed().as_secs_f64();
             // Simple linear estimate; only shown once there is enough signal.

@@ -312,6 +312,17 @@ impl Preset {
         if self.id.trim().is_empty() {
             return bad("empty id".into());
         }
+        // The id names files on disk (`downloaded/<id>.json`,
+        // `user/<id>.patch.json`), so a downloaded or hand-written preset
+        // must not be able to point outside the preset folder.
+        if self.id.len() > 64
+            || !self
+                .id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            return bad("id may only use letters, digits, '_' and '-' (max 64)".into());
+        }
         if !(1.0..=60.0).contains(&self.analysis.sample_fps) {
             return bad("analysis.sample_fps must be between 1 and 60".into());
         }
@@ -525,12 +536,40 @@ impl PresetRegistry {
             } else {
                 match read_preset(&path) {
                     Ok(p) => {
-                        reg.base
-                            .entry(p.id.clone())
-                            .or_insert((p, PresetSource::UserCreated));
+                        // A download that took the id of the user's own
+                        // preset (older builds allowed it) must not hide it.
+                        let free = matches!(
+                            reg.base.get(&p.id),
+                            None | Some((_, PresetSource::Downloaded))
+                        );
+                        if free {
+                            reg.base
+                                .insert(p.id.clone(), (p, PresetSource::UserCreated));
+                        }
                     }
                     Err(e) => quarantine(&path, &e),
                 }
+            }
+        }
+        // Edits saved against an older preset can stop fitting once the app
+        // ships a newer built-in (a signal they tuned was renamed, say). Left
+        // in place, every `get` for that preset would fail and analysis would
+        // be impossible, so set the edits aside and use the preset as shipped.
+        let stale: Vec<String> = reg
+            .patches
+            .iter()
+            .filter(|(id, patch)| {
+                reg.base
+                    .get(*id)
+                    .is_some_and(|(b, _)| b.with_patch(patch).is_err())
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in stale {
+            let path = dir.join("user").join(format!("{id}.patch.json"));
+            if let Some(patch) = reg.patches.remove(&id) {
+                let e = reg.base[&id].0.with_patch(&patch).unwrap_err();
+                quarantine(&path, &e);
             }
         }
         reg.dir = Some(dir);
@@ -619,6 +658,9 @@ impl PresetRegistry {
             .iter()
             .filter(|e| e.schema_version <= PRESET_SCHEMA_VERSION)
             .filter(|e| match self.base.get(&e.id) {
+                // A preset the user made themselves is never replaced by a
+                // downloaded one that happens to share its id.
+                Some((_, PresetSource::UserCreated)) => false,
                 Some((p, _)) => version::is_newer(&e.version, &p.version),
                 None => true,
             })
@@ -630,6 +672,24 @@ impl PresetRegistry {
     /// if they no longer fit the new preset the error says so and nothing changes.
     pub fn install_update(&mut self, preset_json: &str) -> Result<Preset> {
         let p = Preset::from_json(preset_json)?;
+        // Installing over a user-created preset would hide it for good (the
+        // downloaded layer loads first on the next start), so refuse.
+        if let Some((_, PresetSource::UserCreated)) = self.base.get(&p.id) {
+            return Err(Error::InvalidPreset(format!(
+                "a preset you created already uses the id '{}'",
+                p.id
+            )));
+        }
+        // An older download would be used now but dropped again at the next
+        // start (`open` keeps only newer ones), so refuse it up front.
+        if let Some((cur, _)) = self.base.get(&p.id) {
+            if version::is_newer(&cur.version, &p.version) {
+                return Err(Error::InvalidPreset(format!(
+                    "preset '{}' {} is older than the installed {}",
+                    p.id, p.version, cur.version
+                )));
+            }
+        }
         if let Some(patch) = self.patches.get(&p.id) {
             p.with_patch(patch)?;
         }
@@ -784,6 +844,31 @@ mod tests {
     }
 
     #[test]
+    fn edits_that_no_longer_fit_are_set_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = dir.path().join("user");
+        std::fs::create_dir_all(&user).unwrap();
+        // Points an event at a signal the shipped preset does not have.
+        let patch = r#"{"events":{"elimination":{"trigger":{"signal":"gone"}}}}"#;
+        std::fs::write(user.join("fortnite.patch.json"), patch).unwrap();
+        let reg = PresetRegistry::open(dir.path()).unwrap();
+        assert!(reg.get("fortnite").is_ok());
+        assert!(!reg.list()[0].has_user_edits);
+        assert!(user.join("fortnite.patch.json.corrupt").exists());
+    }
+
+    #[test]
+    fn rejects_ids_that_are_not_plain_file_names() {
+        let mut p = PresetRegistry::builtin_only().get("fortnite").unwrap();
+        for id in ["../evil", "a/b", "a\\b", "x.y"] {
+            p.id = id.into();
+            assert!(p.validate().is_err(), "{id}");
+        }
+        p.id = "apex-legends_2".into();
+        assert!(p.validate().is_ok());
+    }
+
+    #[test]
     fn install_update_leaves_no_temp_file() {
         let dir = tempfile::tempdir().unwrap();
         let mut reg = PresetRegistry::open(dir.path()).unwrap();
@@ -831,5 +916,56 @@ mod tests {
         let ups = reg.updates_available(&idx);
         assert_eq!(ups.len(), 1);
         assert_eq!(ups[0].id, "valorant");
+    }
+
+    #[test]
+    fn download_never_replaces_a_user_created_preset() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut reg = PresetRegistry::open(dir.path()).unwrap();
+        let mut mine = reg.get("fortnite").unwrap();
+        mine.id = "my_game".into();
+        mine.name = "My Game".into();
+        mine.version = "1.0.0".into();
+        reg.save_user_edit(&mine).unwrap();
+
+        let mut remote = mine.clone();
+        remote.name = "Someone Else's Game".into();
+        remote.version = "9.0.0".into();
+        let idx = PresetIndex {
+            presets: vec![IndexEntry {
+                id: "my_game".into(),
+                name: remote.name.clone(),
+                version: remote.version.clone(),
+                url: "x".into(),
+                sha256: None,
+                schema_version: 1,
+            }],
+        };
+        assert!(reg.updates_available(&idx).is_empty());
+        assert!(reg
+            .install_update(&remote.to_json_pretty().unwrap())
+            .is_err());
+
+        let reg = PresetRegistry::open(dir.path()).unwrap();
+        assert_eq!(reg.get("my_game").unwrap().name, "My Game");
+
+        // A download left behind by an older build no longer hides it.
+        std::fs::write(
+            dir.path().join("downloaded").join("my_game.json"),
+            remote.to_json_pretty().unwrap(),
+        )
+        .unwrap();
+        let reg = PresetRegistry::open(dir.path()).unwrap();
+        assert_eq!(reg.get("my_game").unwrap().name, "My Game");
+    }
+
+    #[test]
+    fn older_download_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut reg = PresetRegistry::open(dir.path()).unwrap();
+        let mut old = reg.get_base("fortnite").unwrap();
+        old.version = "0.0.1".into();
+        assert!(reg.install_update(&old.to_json_pretty().unwrap()).is_err());
+        assert_ne!(reg.get("fortnite").unwrap().version, "0.0.1");
     }
 }

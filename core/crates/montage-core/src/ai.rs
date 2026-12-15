@@ -136,6 +136,7 @@ Each command is an object with an "op" field. Available ops:
 - {{"op":"add_suggested_blur","suggestion":"killfeed","style":"gaussian"}}  known regions: {sugg}
 - {{"op":"remove_blur","blur_id":"b1"}}
 - {{"op":"set_export","quality":90,"codec":"h264"|"hevc"|"av1","width":1920,"height":1080,"fps":60}}
+Clip ids always mean the clips as listed in the context; they do not shift after remove_clip, move_clip or keep_clips in the same reply.
 Commands after rebuild_montage see the new clip ids (c1, c2, ... in order).
 If the request cannot be done with these ops, return no commands and explain briefly in "reply"."#,
         game = preset.name,
@@ -253,12 +254,17 @@ pub fn apply(
     commands: &[EditCommand],
 ) -> Result<ApplyReport> {
     let mut report = ApplyReport::default();
-    for cmd in commands {
+    // Clip ids stay as the model saw them for the whole batch, so "remove c2
+    // and c3" removes both listed clips rather than c2 and the old c4.
+    // They are renumbered once at the end.
+    let result = commands.iter().try_for_each(|cmd| {
         let msg = apply_one(project, preset, cmd)?;
         report.applied += 1;
         report.messages.push(msg);
-    }
-    Ok(report)
+        Ok::<_, Error>(())
+    });
+    renumber(project);
+    result.map(|()| report)
 }
 
 fn set_override(project: &mut Project, path: &[&str], v: Value) {
@@ -314,13 +320,11 @@ fn apply_one(p: &mut Project, preset: &mut Preset, cmd: &EditCommand) -> Result<
                         .unwrap_or(true)
                         && min_score.map(|m| c.score >= m).unwrap_or(true))
             });
-            renumber(p);
             format!("Kept {} of {before} clips", p.timeline.len())
         }
         RemoveClip { clip_id } => {
             let i = clip_index(p, clip_id)?;
             p.timeline.remove(i);
-            renumber(p);
             format!("Removed clip {clip_id}")
         }
         MoveClip { clip_id, to_index } => {
@@ -328,7 +332,6 @@ fn apply_one(p: &mut Project, preset: &mut Preset, cmd: &EditCommand) -> Result<
             let c = p.timeline.remove(i);
             let to = (*to_index).min(p.timeline.len());
             p.timeline.insert(to, c);
-            renumber(p);
             format!("Moved clip {clip_id} to position {}", to + 1)
         }
         TrimClip {
@@ -589,6 +592,20 @@ mod tests {
         apply(&mut p, &mut preset, &[blur(Some(10.0), Some(5000.0))]).unwrap();
         assert_eq!(p.blur_regions[0].end_s, 600.0);
         assert!(apply(&mut p, &mut preset, &[blur(Some(30.0), Some(20.0))]).is_err());
+    }
+
+    #[test]
+    fn clip_ids_stay_stable_within_one_reply() {
+        let mut p = project();
+        let mut preset = PresetRegistry::builtin_only().get("fortnite").unwrap();
+        rebuild(&mut p, &preset);
+        let starts: Vec<f64> = p.timeline.iter().map(|c| c.in_s).collect();
+        assert_eq!(starts.len(), 3);
+        let remove = |id: &str| EditCommand::RemoveClip { clip_id: id.into() };
+        apply(&mut p, &mut preset, &[remove("c1"), remove("c2")]).unwrap();
+        assert_eq!(p.timeline.len(), 1);
+        assert_eq!(p.timeline[0].in_s, starts[2]);
+        assert_eq!(p.timeline[0].id, "c1");
     }
 
     #[test]

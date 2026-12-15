@@ -8,6 +8,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -279,6 +280,10 @@ class AppState extends ChangeNotifier {
   Future<void> openProject(String path) async {
     project = await engine.call('project_load', {'path': path}) as Json;
     projectPath = path;
+    // Selections from the previous project must not carry over to clips or
+    // blurs that merely share an id in this one.
+    selectedClipId = null;
+    selectedBlurId = null;
     _ensureSelection(project!);
     dirty = false;
     _undo.clear();
@@ -428,19 +433,66 @@ class AppState extends ChangeNotifier {
         if (selected != null) selectedClipId = selected['id'] as String;
       });
 
-  void updateClip(String id, Json changes) => edit((pj) {
-        for (final c in (pj['timeline'] as List).cast<Json>()) {
-          if (c['id'] == id) c.addAll(changes);
+  /// Shortest clip a trim can leave, in seconds of source footage.
+  static const minClipLength = 0.1;
+
+  void updateClip(String id, Json changes) {
+    // A typed "NaN" or "Infinity" parses as a double; never store it.
+    final safe = Json.of(changes)..removeWhere((_, v) => v is double && !v.isFinite);
+    if (safe.isEmpty) return;
+    edit((pj) {
+      for (final c in (pj['timeline'] as List).cast<Json>()) {
+        if (c['id'] != id) continue;
+        c.addAll(safe);
+        if (safe.containsKey('in_s') || safe.containsKey('out_s')) {
+          _clampTrim(pj, c, startEdited: safe.containsKey('in_s'));
         }
-      });
+      }
+    });
+  }
+
+  /// Keeps a clip's trim inside its footage with start before end. A start
+  /// typed past the end (or an end typed before the start) would otherwise
+  /// leave a negative-length clip that breaks the preview and the export.
+  void _clampTrim(Json pj, Json clip, {required bool startEdited}) {
+    final media = ((pj['media'] as List?) ?? const []).cast<Json>();
+    final info = media.where((m) => m['id'] == clip['media_id']).firstOrNull?['info'] as Json?;
+    final duration = (info?['duration_s'] as num?)?.toDouble();
+    var inS = math.max(0.0, (clip['in_s'] as num).toDouble());
+    var outS = (clip['out_s'] as num).toDouble();
+    if (duration != null && duration > minClipLength) {
+      outS = math.min(outS, duration);
+      inS = math.min(inS, duration - minClipLength);
+    }
+    if (outS - inS < minClipLength) {
+      if (startEdited) inS = math.max(0.0, outS - minClipLength);
+      if (outS - inS < minClipLength) outS = inS + minClipLength;
+    }
+    clip['in_s'] = inS;
+    clip['out_s'] = outS;
+  }
 
   void removeClip(String id) => edit((pj) {
         final list = (pj['timeline'] as List);
-        list.removeWhere((c) => (c as Json)['id'] == id);
+        final at = list.indexWhere((c) => (c as Json)['id'] == id);
+        if (at < 0) return;
+        final wasSelected = selectedClipId == id;
+        list.removeAt(at);
         for (var i = 0; i < list.length; i++) {
           (list[i] as Json)['id'] = 'c${i + 1}';
         }
-        selectedClipId = null;
+        // Select the clip that slid into the removed one's place (or the new
+        // last clip) so deleting several clips in a row doesn't jump the
+        // preview back to the start of the montage.
+        if (list.isEmpty) {
+          selectedClipId = null;
+        } else if (wasSelected || selectedClipId == null) {
+          selectedClipId = (list[at.clamp(0, list.length - 1)] as Json)['id'] as String;
+        } else {
+          final sel = int.tryParse(selectedClipId!.replaceFirst('c', '')) ?? 0;
+          // Ids were renumbered by position; clips after the removed one moved up.
+          if (sel > at + 1) selectedClipId = 'c${sel - 1}';
+        }
       });
 
   void addMomentAsClip(Json moment, {double pre = 4, double post = 2.5}) => edit((pj) {

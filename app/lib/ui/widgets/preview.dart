@@ -12,6 +12,20 @@ import '../motion.dart';
 import '../theme.dart';
 import '../time_format.dart';
 
+/// Where the preview should jump to keep the playhead at [pos] inside a
+/// clip's [inS]..[outS] range, or null when it is already inside.
+///
+/// Past the out point it loops back to the in point. Before the in point
+/// (for example after the clip's start was trimmed later while playing) it
+/// also jumps to the in point; a small tolerance absorbs seeks that land a
+/// frame or two early.
+@visibleForTesting
+double? previewLoopTarget(double pos, double inS, double outS) {
+  const tolerance = 0.25;
+  if (pos > outS || pos < inS - tolerance) return inS;
+  return null;
+}
+
 /// Video preview for the selected clip, with blur regions drawn on top.
 ///
 /// Blur regions are previewed live with a BackdropFilter over the video
@@ -30,11 +44,13 @@ class PreviewPaneState extends State<PreviewPane> {
   late final VideoController _controller = VideoController(_player);
   String? _openMediaId;
   String? _clipId;
+  double? _rate;
   double _position = 0;
   bool drawMode = false;
   Offset? _dragStart;
   Rect? _dragRect;
   StreamSubscription<Duration>? _posSub;
+  bool _loopSeekPending = false;
 
   @override
   void initState() {
@@ -44,9 +60,17 @@ class PreviewPaneState extends State<PreviewPane> {
       if (!mounted) return;
       final state = AppScope.read(context);
       final clip = state.timeline.where((c) => c['id'] == _clipId).firstOrNull;
-      // Loop inside the clip's in/out range.
-      if (clip != null && pos > (clip['out_s'] as num)) {
-        _player.seek(Duration(milliseconds: ((clip['in_s'] as num) * 1000).round()));
+      // Keep playback inside the clip's in/out range. Only one corrective
+      // seek at a time: position events keep arriving while a seek is in
+      // flight, and re-seeking on each of them makes playback stutter.
+      final target = clip == null
+          ? null
+          : previewLoopTarget(pos, (clip['in_s'] as num).toDouble(), (clip['out_s'] as num).toDouble());
+      if (target != null && !_loopSeekPending) {
+        _loopSeekPending = true;
+        _player
+            .seek(Duration(milliseconds: (target * 1000).round()))
+            .whenComplete(() => _loopSeekPending = false);
       }
       if (mounted) setState(() => _position = pos);
     });
@@ -63,7 +87,27 @@ class PreviewPaneState extends State<PreviewPane> {
 
   Future<void> _sync(AppState state) async {
     final clip = state.timeline.where((c) => c['id'] == state.selectedClipId).firstOrNull;
-    if (clip == null || clip['id'] == _clipId && clip['media_id'] == _openMediaId) return;
+    if (clip == null) {
+      // The clip was removed or the project changed: stop playback so audio
+      // from a clip that is no longer on screen does not keep running. Forget
+      // the open file too: another project can reuse the same media id for a
+      // different file.
+      if (_clipId != null) {
+        _clipId = null;
+        _openMediaId = null;
+        await _player.pause();
+      }
+      return;
+    }
+    final speed = ((clip['speed'] as num?) ?? 1).toDouble();
+    if (clip['id'] == _clipId && clip['media_id'] == _openMediaId) {
+      // Same clip, but its speed may have been changed in the inspector.
+      if (speed != _rate) {
+        _rate = speed;
+        await _player.setRate(speed);
+      }
+      return;
+    }
     _clipId = clip['id'] as String;
     final mediaId = clip['media_id'] as String;
     if (mediaId != _openMediaId) {
@@ -72,7 +116,8 @@ class PreviewPaneState extends State<PreviewPane> {
       _openMediaId = mediaId;
       await _player.open(Media(path), play: false);
     }
-    await _player.setRate(((clip['speed'] as num?) ?? 1).toDouble());
+    _rate = speed;
+    await _player.setRate(speed);
     await _player.seek(Duration(milliseconds: ((clip['in_s'] as num) * 1000).round()));
   }
 

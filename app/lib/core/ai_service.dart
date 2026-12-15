@@ -61,7 +61,16 @@ class AiService {
   Future<AiProviderConfig?> loadConfig() async {
     final raw = await _storage.read(key: _cfgKey);
     if (raw == null) return null;
-    return AiProviderConfig.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    // A damaged stored config must not break the AI panel; treat it as
+    // signed out so the user can simply sign in again.
+    try {
+      final v = jsonDecode(raw);
+      return v is Map<String, dynamic> ? AiProviderConfig.fromJson(v) : null;
+    } on FormatException {
+      return null;
+    } on TypeError {
+      return null;
+    }
   }
 
   Future<bool> get isSignedIn async => (await _storage.read(key: _keyKey))?.isNotEmpty ?? false;
@@ -119,6 +128,11 @@ class AiService {
     if (body == null) throw AiException('Claude API returned an unreadable response.');
     if (body['stop_reason'] == 'refusal') {
       throw AiException('The model declined this request.');
+    }
+    if (body['stop_reason'] == 'max_tokens') {
+      // A cut-off reply is half a JSON edit plan; say so instead of failing
+      // later with a confusing parse error.
+      throw AiException('The reply was too long and got cut off. Try a shorter or more specific request.');
     }
     final content = ((body['content'] as List?) ?? const []).cast<Map<String, dynamic>>();
     return content.where((b) => b['type'] == 'text').map((b) => b['text'] as String).join();

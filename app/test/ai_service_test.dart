@@ -57,4 +57,33 @@ void main() {
       throwsA(isA<AiException>().having((e) => e.message, 'message', contains('did not answer'))),
     );
   });
+
+  test('a damaged stored config reads as signed out instead of throwing', () async {
+    FlutterSecureStorage.setMockInitialValues({'ai.config': '{not json', 'ai.api_key': 'k'});
+    final ai = AiService(client: MockClient((_) async => http.Response('{}', 200)));
+    expect(await ai.loadConfig(), isNull);
+    expect(() => ai.complete(system: 's', user: 'u'), throwsA(isA<AiException>()));
+  });
+
+  test('a Claude reply cut off at max_tokens is reported, not returned', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final ai = AiService(
+      client: MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'stop_reason': 'max_tokens',
+            'content': [
+              {'type': 'text', 'text': '{"ops": ['},
+            ],
+          }),
+          200,
+        ),
+      ),
+    );
+    await ai.signIn(AiProviderConfig(kind: AiProviderKind.anthropic, model: 'claude-opus-5-5'), 'key');
+    expect(
+      () => ai.complete(system: 's', user: 'u'),
+      throwsA(isA<AiException>().having((e) => e.message, 'message', contains('cut off'))),
+    );
+  });
 }
