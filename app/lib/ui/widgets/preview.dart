@@ -12,6 +12,20 @@ import '../motion.dart';
 import '../theme.dart';
 import '../time_format.dart';
 
+/// Where the preview should jump to keep the playhead at [pos] inside a
+/// clip's [inS]..[outS] range, or null when it is already inside.
+///
+/// Past the out point it loops back to the in point. Before the in point
+/// (for example after the clip's start was trimmed later while playing) it
+/// also jumps to the in point; a small tolerance absorbs seeks that land a
+/// frame or two early.
+@visibleForTesting
+double? previewLoopTarget(double pos, double inS, double outS) {
+  const tolerance = 0.25;
+  if (pos > outS || pos < inS - tolerance) return inS;
+  return null;
+}
+
 /// Video preview for the selected clip, with blur regions drawn on top.
 ///
 /// Blur regions are previewed live with a BackdropFilter over the video
@@ -36,6 +50,7 @@ class PreviewPaneState extends State<PreviewPane> {
   Offset? _dragStart;
   Rect? _dragRect;
   StreamSubscription<Duration>? _posSub;
+  bool _loopSeekPending = false;
 
   @override
   void initState() {
@@ -45,9 +60,17 @@ class PreviewPaneState extends State<PreviewPane> {
       if (!mounted) return;
       final state = AppScope.read(context);
       final clip = state.timeline.where((c) => c['id'] == _clipId).firstOrNull;
-      // Loop inside the clip's in/out range.
-      if (clip != null && pos > (clip['out_s'] as num)) {
-        _player.seek(Duration(milliseconds: ((clip['in_s'] as num) * 1000).round()));
+      // Keep playback inside the clip's in/out range. Only one corrective
+      // seek at a time: position events keep arriving while a seek is in
+      // flight, and re-seeking on each of them makes playback stutter.
+      final target = clip == null
+          ? null
+          : previewLoopTarget(pos, (clip['in_s'] as num).toDouble(), (clip['out_s'] as num).toDouble());
+      if (target != null && !_loopSeekPending) {
+        _loopSeekPending = true;
+        _player
+            .seek(Duration(milliseconds: (target * 1000).round()))
+            .whenComplete(() => _loopSeekPending = false);
       }
       if (mounted) setState(() => _position = pos);
     });

@@ -8,6 +8,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -432,11 +433,44 @@ class AppState extends ChangeNotifier {
         if (selected != null) selectedClipId = selected['id'] as String;
       });
 
-  void updateClip(String id, Json changes) => edit((pj) {
-        for (final c in (pj['timeline'] as List).cast<Json>()) {
-          if (c['id'] == id) c.addAll(changes);
+  /// Shortest clip a trim can leave, in seconds of source footage.
+  static const minClipLength = 0.1;
+
+  void updateClip(String id, Json changes) {
+    // A typed "NaN" or "Infinity" parses as a double; never store it.
+    final safe = Json.of(changes)..removeWhere((_, v) => v is double && !v.isFinite);
+    if (safe.isEmpty) return;
+    edit((pj) {
+      for (final c in (pj['timeline'] as List).cast<Json>()) {
+        if (c['id'] != id) continue;
+        c.addAll(safe);
+        if (safe.containsKey('in_s') || safe.containsKey('out_s')) {
+          _clampTrim(pj, c, startEdited: safe.containsKey('in_s'));
         }
-      });
+      }
+    });
+  }
+
+  /// Keeps a clip's trim inside its footage with start before end. A start
+  /// typed past the end (or an end typed before the start) would otherwise
+  /// leave a negative-length clip that breaks the preview and the export.
+  void _clampTrim(Json pj, Json clip, {required bool startEdited}) {
+    final media = ((pj['media'] as List?) ?? const []).cast<Json>();
+    final info = media.where((m) => m['id'] == clip['media_id']).firstOrNull?['info'] as Json?;
+    final duration = (info?['duration_s'] as num?)?.toDouble();
+    var inS = math.max(0.0, (clip['in_s'] as num).toDouble());
+    var outS = (clip['out_s'] as num).toDouble();
+    if (duration != null && duration > minClipLength) {
+      outS = math.min(outS, duration);
+      inS = math.min(inS, duration - minClipLength);
+    }
+    if (outS - inS < minClipLength) {
+      if (startEdited) inS = math.max(0.0, outS - minClipLength);
+      if (outS - inS < minClipLength) outS = inS + minClipLength;
+    }
+    clip['in_s'] = inS;
+    clip['out_s'] = outS;
+  }
 
   void removeClip(String id) => edit((pj) {
         final list = (pj['timeline'] as List);

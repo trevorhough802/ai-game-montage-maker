@@ -97,4 +97,34 @@ void main() {
     t.removeClip('c1'); // C is renumbered to c2 but stays selected
     expect(selectedTitle(t), 'C');
   });
+
+  test('typed trims keep start before end and inside the footage', () {
+    final s = AppState()
+      ..project = {
+        'media': <dynamic>[
+          {'id': 'v1', 'info': {'duration_s': 30.0}},
+        ],
+        'timeline': <dynamic>[
+          {'id': 'c1', 'media_id': 'v1', 'in_s': 2.0, 'out_s': 6.0, 'speed': 1.0},
+        ],
+        'blur_regions': <dynamic>[],
+      };
+    Json clip() => s.timeline.first;
+
+    s.updateClip('c1', {'in_s': 9.0}); // start typed past the end
+    expect(clip()['in_s'], closeTo(5.9, 1e-9));
+    expect(clip()['out_s'], 6.0);
+
+    s.updateClip('c1', {'out_s': 1.0}); // end typed before the start
+    expect(clip()['out_s'], closeTo(6.0, 1e-9));
+
+    s.updateClip('c1', {'out_s': 99.0}); // past the end of the footage
+    expect(clip()['out_s'], 30.0);
+
+    s.updateClip('c1', {'in_s': -3.0});
+    expect(clip()['in_s'], 0.0);
+
+    s.updateClip('c1', {'in_s': double.nan});
+    expect(clip()['in_s'], 0.0);
+  });
 }
