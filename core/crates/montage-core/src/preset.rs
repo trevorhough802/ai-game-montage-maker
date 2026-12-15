@@ -651,6 +651,9 @@ impl PresetRegistry {
             .iter()
             .filter(|e| e.schema_version <= PRESET_SCHEMA_VERSION)
             .filter(|e| match self.base.get(&e.id) {
+                // A preset the user made themselves is never replaced by a
+                // downloaded one that happens to share its id.
+                Some((_, PresetSource::UserCreated)) => false,
                 Some((p, _)) => version::is_newer(&e.version, &p.version),
                 None => true,
             })
@@ -662,6 +665,14 @@ impl PresetRegistry {
     /// if they no longer fit the new preset the error says so and nothing changes.
     pub fn install_update(&mut self, preset_json: &str) -> Result<Preset> {
         let p = Preset::from_json(preset_json)?;
+        // Installing over a user-created preset would hide it for good (the
+        // downloaded layer loads first on the next start), so refuse.
+        if let Some((_, PresetSource::UserCreated)) = self.base.get(&p.id) {
+            return Err(Error::InvalidPreset(format!(
+                "a preset you created already uses the id '{}'",
+                p.id
+            )));
+        }
         if let Some(patch) = self.patches.get(&p.id) {
             p.with_patch(patch)?;
         }
@@ -888,5 +899,37 @@ mod tests {
         let ups = reg.updates_available(&idx);
         assert_eq!(ups.len(), 1);
         assert_eq!(ups[0].id, "valorant");
+    }
+
+    #[test]
+    fn download_never_replaces_a_user_created_preset() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut reg = PresetRegistry::open(dir.path()).unwrap();
+        let mut mine = reg.get("fortnite").unwrap();
+        mine.id = "my_game".into();
+        mine.name = "My Game".into();
+        mine.version = "1.0.0".into();
+        reg.save_user_edit(&mine).unwrap();
+
+        let mut remote = mine.clone();
+        remote.name = "Someone Else's Game".into();
+        remote.version = "9.0.0".into();
+        let idx = PresetIndex {
+            presets: vec![IndexEntry {
+                id: "my_game".into(),
+                name: remote.name.clone(),
+                version: remote.version.clone(),
+                url: "x".into(),
+                sha256: None,
+                schema_version: 1,
+            }],
+        };
+        assert!(reg.updates_available(&idx).is_empty());
+        assert!(reg
+            .install_update(&remote.to_json_pretty().unwrap())
+            .is_err());
+
+        let reg = PresetRegistry::open(dir.path()).unwrap();
+        assert_eq!(reg.get("my_game").unwrap().name, "My Game");
     }
 }
