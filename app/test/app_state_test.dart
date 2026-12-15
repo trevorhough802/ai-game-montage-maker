@@ -73,4 +73,28 @@ void main() {
     expect(clip['out_s'], 30.0);
     expect(clip['in_s'], 23);
   });
+
+  test('removing a clip selects its neighbour and keeps other selections', () {
+    Json three() => {
+          'timeline': <dynamic>[
+            {'id': 'c1', 'title': 'A', 'in_s': 0, 'out_s': 1},
+            {'id': 'c2', 'title': 'B', 'in_s': 0, 'out_s': 1},
+            {'id': 'c3', 'title': 'C', 'in_s': 0, 'out_s': 1},
+          ],
+          'blur_regions': <dynamic>[],
+        };
+    String selectedTitle(AppState s) => s.timeline.firstWhere((c) => c['id'] == s.selectedClipId)['title'] as String;
+
+    final s = AppState()..project = three();
+    s.selectClip('c2');
+    s.removeClip('c2');
+    expect(selectedTitle(s), 'C');
+    s.removeClip(s.selectedClipId!); // removing the last clip selects the new last
+    expect(selectedTitle(s), 'A');
+
+    final t = AppState()..project = three();
+    t.selectClip('c3');
+    t.removeClip('c1'); // C is renumbered to c2 but stays selected
+    expect(selectedTitle(t), 'C');
+  });
 }

@@ -312,6 +312,17 @@ impl Preset {
         if self.id.trim().is_empty() {
             return bad("empty id".into());
         }
+        // The id names files on disk (`downloaded/<id>.json`,
+        // `user/<id>.patch.json`), so a downloaded or hand-written preset
+        // must not be able to point outside the preset folder.
+        if self.id.len() > 64
+            || !self
+                .id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            return bad("id may only use letters, digits, '_' and '-' (max 64)".into());
+        }
         if !(1.0..=60.0).contains(&self.analysis.sample_fps) {
             return bad("analysis.sample_fps must be between 1 and 60".into());
         }
@@ -531,6 +542,27 @@ impl PresetRegistry {
                     }
                     Err(e) => quarantine(&path, &e),
                 }
+            }
+        }
+        // Edits saved against an older preset can stop fitting once the app
+        // ships a newer built-in (a signal they tuned was renamed, say). Left
+        // in place, every `get` for that preset would fail and analysis would
+        // be impossible, so set the edits aside and use the preset as shipped.
+        let stale: Vec<String> = reg
+            .patches
+            .iter()
+            .filter(|(id, patch)| {
+                reg.base
+                    .get(*id)
+                    .is_some_and(|(b, _)| b.with_patch(patch).is_err())
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in stale {
+            let path = dir.join("user").join(format!("{id}.patch.json"));
+            if let Some(patch) = reg.patches.remove(&id) {
+                let e = reg.base[&id].0.with_patch(&patch).unwrap_err();
+                quarantine(&path, &e);
             }
         }
         reg.dir = Some(dir);
@@ -781,6 +813,31 @@ mod tests {
         // Re-opening is clean and leaves the quarantined copies alone.
         PresetRegistry::open(dir.path()).unwrap();
         assert!(user.join("mine.json.corrupt").exists());
+    }
+
+    #[test]
+    fn edits_that_no_longer_fit_are_set_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = dir.path().join("user");
+        std::fs::create_dir_all(&user).unwrap();
+        // Points an event at a signal the shipped preset does not have.
+        let patch = r#"{"events":{"elimination":{"trigger":{"signal":"gone"}}}}"#;
+        std::fs::write(user.join("fortnite.patch.json"), patch).unwrap();
+        let reg = PresetRegistry::open(dir.path()).unwrap();
+        assert!(reg.get("fortnite").is_ok());
+        assert!(!reg.list()[0].has_user_edits);
+        assert!(user.join("fortnite.patch.json.corrupt").exists());
+    }
+
+    #[test]
+    fn rejects_ids_that_are_not_plain_file_names() {
+        let mut p = PresetRegistry::builtin_only().get("fortnite").unwrap();
+        for id in ["../evil", "a/b", "a\\b", "x.y"] {
+            p.id = id.into();
+            assert!(p.validate().is_err(), "{id}");
+        }
+        p.id = "apex-legends_2".into();
+        assert!(p.validate().is_ok());
     }
 
     #[test]

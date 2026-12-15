@@ -279,6 +279,10 @@ class AppState extends ChangeNotifier {
   Future<void> openProject(String path) async {
     project = await engine.call('project_load', {'path': path}) as Json;
     projectPath = path;
+    // Selections from the previous project must not carry over to clips or
+    // blurs that merely share an id in this one.
+    selectedClipId = null;
+    selectedBlurId = null;
     _ensureSelection(project!);
     dirty = false;
     _undo.clear();
@@ -436,11 +440,25 @@ class AppState extends ChangeNotifier {
 
   void removeClip(String id) => edit((pj) {
         final list = (pj['timeline'] as List);
-        list.removeWhere((c) => (c as Json)['id'] == id);
+        final at = list.indexWhere((c) => (c as Json)['id'] == id);
+        if (at < 0) return;
+        final wasSelected = selectedClipId == id;
+        list.removeAt(at);
         for (var i = 0; i < list.length; i++) {
           (list[i] as Json)['id'] = 'c${i + 1}';
         }
-        selectedClipId = null;
+        // Select the clip that slid into the removed one's place (or the new
+        // last clip) so deleting several clips in a row doesn't jump the
+        // preview back to the start of the montage.
+        if (list.isEmpty) {
+          selectedClipId = null;
+        } else if (wasSelected || selectedClipId == null) {
+          selectedClipId = (list[at.clamp(0, list.length - 1)] as Json)['id'] as String;
+        } else {
+          final sel = int.tryParse(selectedClipId!.replaceFirst('c', '')) ?? 0;
+          // Ids were renumbered by position; clips after the removed one moved up.
+          if (sel > at + 1) selectedClipId = 'c${sel - 1}';
+        }
       });
 
   void addMomentAsClip(Json moment, {double pre = 4, double post = 2.5}) => edit((pj) {
