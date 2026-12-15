@@ -536,9 +536,16 @@ impl PresetRegistry {
             } else {
                 match read_preset(&path) {
                     Ok(p) => {
-                        reg.base
-                            .entry(p.id.clone())
-                            .or_insert((p, PresetSource::UserCreated));
+                        // A download that took the id of the user's own
+                        // preset (older builds allowed it) must not hide it.
+                        let free = matches!(
+                            reg.base.get(&p.id),
+                            None | Some((_, PresetSource::Downloaded))
+                        );
+                        if free {
+                            reg.base
+                                .insert(p.id.clone(), (p, PresetSource::UserCreated));
+                        }
                     }
                     Err(e) => quarantine(&path, &e),
                 }
@@ -672,6 +679,16 @@ impl PresetRegistry {
                 "a preset you created already uses the id '{}'",
                 p.id
             )));
+        }
+        // An older download would be used now but dropped again at the next
+        // start (`open` keeps only newer ones), so refuse it up front.
+        if let Some((cur, _)) = self.base.get(&p.id) {
+            if version::is_newer(&cur.version, &p.version) {
+                return Err(Error::InvalidPreset(format!(
+                    "preset '{}' {} is older than the installed {}",
+                    p.id, p.version, cur.version
+                )));
+            }
         }
         if let Some(patch) = self.patches.get(&p.id) {
             p.with_patch(patch)?;
@@ -931,5 +948,24 @@ mod tests {
 
         let reg = PresetRegistry::open(dir.path()).unwrap();
         assert_eq!(reg.get("my_game").unwrap().name, "My Game");
+
+        // A download left behind by an older build no longer hides it.
+        std::fs::write(
+            dir.path().join("downloaded").join("my_game.json"),
+            remote.to_json_pretty().unwrap(),
+        )
+        .unwrap();
+        let reg = PresetRegistry::open(dir.path()).unwrap();
+        assert_eq!(reg.get("my_game").unwrap().name, "My Game");
+    }
+
+    #[test]
+    fn older_download_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut reg = PresetRegistry::open(dir.path()).unwrap();
+        let mut old = reg.get_base("fortnite").unwrap();
+        old.version = "0.0.1".into();
+        assert!(reg.install_update(&old.to_json_pretty().unwrap()).is_err());
+        assert_ne!(reg.get("fortnite").unwrap().version, "0.0.1");
     }
 }
