@@ -21,6 +21,7 @@ class AiPanel extends StatefulWidget {
 
 class _AiPanelState extends State<AiPanel> {
   final _input = TextEditingController();
+  final _scroll = ScrollController();
   final _msgs = <_Msg>[];
   bool _thinking = false;
   bool? _signedIn;
@@ -41,22 +42,33 @@ class _AiPanelState extends State<AiPanel> {
   @override
   void dispose() {
     _input.dispose();
+    _scroll.dispose();
     super.dispose();
+  }
+
+  void _add(_Msg m) {
+    if (!mounted) return;
+    setState(() => _msgs.add(m));
+    // Keep the newest message in view.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.animateTo(_scroll.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+      }
+    });
   }
 
   Future<void> _send([String? text]) async {
     final prompt = (text ?? _input.text).trim();
     if (prompt.isEmpty || _thinking) return;
     _input.clear();
-    setState(() {
-      _msgs.add(_Msg(true, prompt));
-      _thinking = true;
-    });
+    setState(() => _thinking = true);
+    _add(_Msg(true, prompt));
+    final state = AppScope.read(context);
     try {
-      final reply = await AppScope.read(context).askAi(prompt);
-      setState(() => _msgs.add(_Msg(false, reply)));
+      _add(_Msg(false, await state.askAi(prompt)));
     } catch (e) {
-      setState(() => _msgs.add(_Msg(false, 'Something went wrong: $e')));
+      _add(_Msg(false, 'Something went wrong: $e'));
     } finally {
       if (mounted) setState(() => _thinking = false);
     }
@@ -78,7 +90,7 @@ class _AiPanelState extends State<AiPanel> {
                     child: ActionChip(label: Text(ex), onPressed: () => _send(ex)),
                   ),
               ])
-            : ListView(children: [
+            : ListView(controller: _scroll, children: [
                 for (final m in _msgs)
                   Align(
                     alignment: m.fromUser ? Alignment.centerRight : Alignment.centerLeft,
@@ -90,7 +102,7 @@ class _AiPanelState extends State<AiPanel> {
                         color: m.fromUser ? AppColors.accent.withValues(alpha: 0.35) : Colors.white.withValues(alpha: 0.08),
                         borderRadius: BorderRadius.circular(14),
                       ),
-                      child: Text(m.text),
+                      child: SelectableText(m.text),
                     ),
                   ),
                 if (_thinking) const Padding(padding: EdgeInsets.all(8), child: LinearProgressIndicator()),
@@ -170,7 +182,7 @@ class _SignInState extends State<_SignIn> {
                 AiProviderConfig(kind: _kind, model: _model.text.trim(), baseUrl: _url.text.trim()),
                 _key.text,
               );
-          widget.onDone();
+          if (mounted) widget.onDone();
         },
       ),
     ]);

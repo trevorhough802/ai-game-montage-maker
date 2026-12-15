@@ -7,6 +7,7 @@ import '../app_scope.dart';
 import '../glass.dart';
 import '../motion.dart';
 import '../theme.dart';
+import '../time_format.dart';
 
 /// The montage timeline: one card per clip, width proportional to length.
 /// Drag to reorder; click to select; Ctrl+scroll to zoom; the color shows how
@@ -54,14 +55,24 @@ class _TimelineStripState extends State<TimelineStrip> {
       proxyDecorator: (child, _, _) => Material(color: Colors.transparent, child: child),
       itemBuilder: (context, i) {
         final c = clips[i];
-        final speed = ((c['speed'] as num?) ?? 1).toDouble();
-        final len = ((c['out_s'] as num) - (c['in_s'] as num)) / speed;
+        // Same speed floor as AppState.timelineDuration, so a bad speed can't
+        // produce an infinite or NaN width.
+        final speed = ((c['speed'] as num?) ?? 1).toDouble().clamp(0.01, double.infinity);
+        final len = (((c['out_s'] as num) - (c['in_s'] as num)) / speed).clamp(0.0, double.infinity);
         final selected = c['id'] == state.selectedClipId;
         final color = _scoreColor((c['score'] as num?) ?? 0);
+        final title = c['title'] as String? ?? '';
         return ReorderableDragStartListener(
-          key: ValueKey('${c['id']}-${c['media_id']}-${c['in_s']}'),
+          // Not keyed on in/out points: trimming a clip must not rebuild its
+          // card from scratch and replay the entrance animation.
+          key: ValueKey('${c['id']}-${c['media_id']}'),
           index: i,
-          child: Hoverable(
+          child: Semantics(
+            button: true,
+            selected: selected,
+            label: 'Clip ${i + 1} of ${clips.length}: $title, ${len.toStringAsFixed(1)} seconds${speed != 1 ? ' at $speed times speed' : ''}',
+            excludeSemantics: true,
+            child: Hoverable(
             onTap: () => state.selectClip(c['id'] as String),
             radius: Radii.md,
             child: AnimatedContainer(
@@ -91,7 +102,7 @@ class _TimelineStripState extends State<TimelineStrip> {
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(c['title'] as String? ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.callout.copyWith(fontWeight: FontWeight.w600)),
+                      Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.callout.copyWith(fontWeight: FontWeight.w600)),
                       const Spacer(),
                       Row(children: [
                         Text('${len.toStringAsFixed(1)}s', style: AppText.mono.copyWith(fontSize: 11, color: AppColors.textMuted)),
@@ -107,7 +118,8 @@ class _TimelineStripState extends State<TimelineStrip> {
                 ),
               ]),
             ),
-          ).animate().fadeIn(delay: (30 * i).ms, duration: 280.ms).slideX(begin: 0.08, end: 0, curve: Motion.emphasized),
+          ).animate().fadeIn(delay: (30 * i).clamp(0, 400).ms, duration: 280.ms).slideX(begin: 0.08, end: 0, curve: Motion.emphasized),
+          ),
         );
       },
       ),
@@ -165,7 +177,7 @@ class MomentsList extends StatelessWidget {
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text(m['title'] as String, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.callout.copyWith(fontWeight: FontWeight.w500)),
-                    Text('${m['media_id']}  ·  ${_fmt((m['start_s'] as num).toDouble())}', style: AppText.caption),
+                    Text('${m['media_id']}  ·  ${formatClock((m['start_s'] as num).toDouble())}', style: AppText.caption),
                   ]),
                 ),
                 inTimeline
@@ -182,5 +194,4 @@ class MomentsList extends StatelessWidget {
     );
   }
 
-  static String _fmt(double s) => '${(s ~/ 60)}:${(s % 60).toStringAsFixed(0).padLeft(2, '0')}';
 }

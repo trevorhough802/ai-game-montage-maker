@@ -376,7 +376,7 @@ class _RecentList extends StatelessWidget {
                 const Icon(Icons.chevron_right_rounded, size: 18, color: AppColors.textFaint),
               ]),
             ),
-          ).animate().fadeIn(delay: (400 + 50 * i).ms, duration: 300.ms),
+          ).animate().fadeIn(delay: (400 + 50 * i).clamp(400, 800).ms, duration: 300.ms),
       ]),
     );
   }

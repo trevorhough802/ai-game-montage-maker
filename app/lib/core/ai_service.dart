@@ -5,6 +5,7 @@
 // and validates the model's JSON commands, so every provider goes through the
 // same safe edit path.
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -45,9 +46,15 @@ class AiException implements Exception {
 }
 
 class AiService {
-  AiService({FlutterSecureStorage? storage}) : _storage = storage ?? const FlutterSecureStorage();
+  AiService({FlutterSecureStorage? storage, http.Client? client, this.timeout = const Duration(minutes: 3)})
+    : _storage = storage ?? const FlutterSecureStorage(),
+      _client = client ?? http.Client();
 
   final FlutterSecureStorage _storage;
+  final http.Client _client;
+
+  /// A provider that never answers must not leave the AI panel spinning forever.
+  final Duration timeout;
   static const _keyKey = 'ai.api_key';
   static const _cfgKey = 'ai.config';
 
@@ -84,7 +91,7 @@ class AiService {
   }
 
   Future<String> _anthropic(AiProviderConfig c, String key, String system, String user) async {
-    final res = await http.post(
+    final res = await _post(
       Uri.parse('https://api.anthropic.com/v1/messages'),
       headers: {
         'content-type': 'application/json',
@@ -104,21 +111,22 @@ class AiService {
         ],
       }),
     );
-    final body = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+    final body = _decode(res);
     if (res.statusCode != 200) {
-      final err = body['error'] as Map<String, dynamic>?;
-      throw AiException('Claude API error ${res.statusCode}: ${err?['message'] ?? res.body}');
+      final err = body?['error'];
+      throw AiException('Claude API error ${res.statusCode}: ${err is Map ? err['message'] : _snippet(res)}');
     }
+    if (body == null) throw AiException('Claude API returned an unreadable response.');
     if (body['stop_reason'] == 'refusal') {
       throw AiException('The model declined this request.');
     }
-    final content = (body['content'] as List).cast<Map<String, dynamic>>();
+    final content = ((body['content'] as List?) ?? const []).cast<Map<String, dynamic>>();
     return content.where((b) => b['type'] == 'text').map((b) => b['text'] as String).join();
   }
 
   Future<String> _openAi(AiProviderConfig c, String key, String system, String user) async {
     final base = (c.baseUrl?.isNotEmpty ?? false) ? c.baseUrl! : 'https://api.openai.com/v1';
-    final res = await http.post(
+    final res = await _post(
       Uri.parse('${base.replaceAll(RegExp(r'/+$'), '')}/chat/completions'),
       headers: {'content-type': 'application/json', 'authorization': 'Bearer $key'},
       body: jsonEncode({
@@ -129,11 +137,43 @@ class AiService {
         ],
       }),
     );
-    final body = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+    final body = _decode(res);
     if (res.statusCode != 200) {
-      throw AiException('Provider error ${res.statusCode}: ${body['error'] ?? res.body}');
+      final err = body?['error'];
+      throw AiException(
+        'Provider error ${res.statusCode}: ${err is Map ? err['message'] ?? err : err ?? _snippet(res)}',
+      );
     }
-    final choices = body['choices'] as List;
-    return (choices.first['message']['content'] as String?) ?? '';
+    final choices = body?['choices'];
+    if (choices is! List || choices.isEmpty) throw AiException('The provider returned no answer.');
+    final message = (choices.first as Map)['message'];
+    return (message is Map ? message['content'] as String? : null) ?? '';
+  }
+
+  Future<http.Response> _post(Uri url, {required Map<String, String> headers, required String body}) async {
+    try {
+      return await _client.post(url, headers: headers, body: body).timeout(timeout);
+    } on TimeoutException {
+      throw AiException('The AI provider did not answer within ${timeout.inSeconds}s. Try again.');
+    } on http.ClientException catch (e) {
+      throw AiException('Could not reach the AI provider: ${e.message}');
+    }
+  }
+
+  /// The JSON body, or null when the server sent something else (proxy or
+  /// gateway error pages are often HTML).
+  static Map<String, dynamic>? _decode(http.Response res) {
+    try {
+      final v = jsonDecode(utf8.decode(res.bodyBytes, allowMalformed: true));
+      return v is Map<String, dynamic> ? v : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  static String _snippet(http.Response res) {
+    final text = utf8.decode(res.bodyBytes, allowMalformed: true).trim();
+    if (text.isEmpty) return res.reasonPhrase ?? 'no details';
+    return text.length > 200 ? '${text.substring(0, 200)}…' : text;
   }
 }

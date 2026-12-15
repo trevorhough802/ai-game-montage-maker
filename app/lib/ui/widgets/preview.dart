@@ -10,6 +10,7 @@ import '../app_scope.dart';
 import '../glass.dart';
 import '../motion.dart';
 import '../theme.dart';
+import '../time_format.dart';
 
 /// Video preview for the selected clip, with blur regions drawn on top.
 ///
@@ -281,11 +282,7 @@ class _Transport extends StatelessWidget {
   final bool drawMode;
   final VoidCallback onDraw;
 
-  String _fmt(double s) {
-    final m = (s ~/ 60).toString().padLeft(2, '0');
-    final sec = (s % 60).toStringAsFixed(1).padLeft(4, '0');
-    return '$m:$sec';
-  }
+  String _fmt(double s) => formatClock(s, decimals: 1, padMinutes: true);
 
   @override
   Widget build(BuildContext context) {
