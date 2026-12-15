@@ -30,6 +30,7 @@ class PreviewPaneState extends State<PreviewPane> {
   late final VideoController _controller = VideoController(_player);
   String? _openMediaId;
   String? _clipId;
+  double? _rate;
   double _position = 0;
   bool drawMode = false;
   Offset? _dragStart;
@@ -63,7 +64,27 @@ class PreviewPaneState extends State<PreviewPane> {
 
   Future<void> _sync(AppState state) async {
     final clip = state.timeline.where((c) => c['id'] == state.selectedClipId).firstOrNull;
-    if (clip == null || clip['id'] == _clipId && clip['media_id'] == _openMediaId) return;
+    if (clip == null) {
+      // The clip was removed or the project changed: stop playback so audio
+      // from a clip that is no longer on screen does not keep running. Forget
+      // the open file too: another project can reuse the same media id for a
+      // different file.
+      if (_clipId != null) {
+        _clipId = null;
+        _openMediaId = null;
+        await _player.pause();
+      }
+      return;
+    }
+    final speed = ((clip['speed'] as num?) ?? 1).toDouble();
+    if (clip['id'] == _clipId && clip['media_id'] == _openMediaId) {
+      // Same clip, but its speed may have been changed in the inspector.
+      if (speed != _rate) {
+        _rate = speed;
+        await _player.setRate(speed);
+      }
+      return;
+    }
     _clipId = clip['id'] as String;
     final mediaId = clip['media_id'] as String;
     if (mediaId != _openMediaId) {
@@ -72,7 +93,8 @@ class PreviewPaneState extends State<PreviewPane> {
       _openMediaId = mediaId;
       await _player.open(Media(path), play: false);
     }
-    await _player.setRate(((clip['speed'] as num?) ?? 1).toDouble());
+    _rate = speed;
+    await _player.setRate(speed);
     await _player.seek(Duration(milliseconds: ((clip['in_s'] as num) * 1000).round()));
   }
 
